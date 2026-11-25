@@ -49,6 +49,7 @@ import {
   submitRentalApplication,
 } from "@/lib/user-api";
 import { useUserSession } from "@/components/user/UserSessionContext";
+import { ExternalRoomSuggestions } from "@/components/user/ExternalRoomSuggestions";
 import { ListingReviews } from "@/components/user/ListingReviews";
 import { AreaDistributionMap, type MapArea } from "@/components/user/AreaDistributionMap";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
@@ -1016,6 +1017,9 @@ export function RentBrowser() {
               <span>Save search for alerts</span>
             </button>
           </div>
+
+          {/* ZR-SEARCH-003: only after a genuine zero result, and only if the visitor opts in. */}
+          {!loadingBackend && <ExternalRoomSuggestions city={activeLocationQuery} />}
         </section>
       ) : (
         /* 2-Column Grid of Horizontal Room Cards Matching Figma Exactly */

@@ -12,7 +12,7 @@ class Occupancy(Base):
     """Created once move-in eligibility passes (agreement signed, initial rent +
     deposit obligations paid). Recurring rent is not a background job -- no
     scheduler exists anywhere in this stack -- it's the idempotent function
-    `generate_next_rent_obligation()` in crud/occupancy.py, triggered automatically
+    `generate_next_rent_obligation()    ` in crud/occupancy.py, triggered automatically
     right after the current period's rent obligation is marked paid, or manually via
     an admin action. `expected_end_date` bounds how far that generation can run
     without a lease renewal step.

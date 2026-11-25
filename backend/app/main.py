@@ -23,6 +23,7 @@ from app.api.routes import (
     host_deposits,
     host_tenancy,
     user_account_settings,
+    external_release,
     external_search,
     finance,
     guests,
@@ -236,6 +237,8 @@ app.include_router(verification.router)
 app.include_router(user_verification.router)
 app.include_router(external_search.router)
 app.include_router(external_search.admin_router)
+app.include_router(external_release.public_router)
+app.include_router(external_release.user_router)
 
 
 @app.get("/health")

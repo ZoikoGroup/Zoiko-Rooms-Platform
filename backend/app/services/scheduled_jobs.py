@@ -243,6 +243,15 @@ def process_external_outreach(db: Session) -> int:
     return outreach_worker.process_pending_outreach(db, dispatch=email_dispatch)
 
 
+def send_provider_agreements(db: Session) -> int:
+    """ZR-SEARCH-003 SS9: send the provider agreement for e-signature once the
+    provider has accepted our terms (market pack, contact and e-sign provider
+    all re-checked; nothing is sent when any is missing)."""
+    from app.services.provider_agreement_service import process_pending_agreements
+
+    return process_pending_agreements(db)
+
+
 def remind_hosts_to_reconfirm_availability(db: Session, *, now: datetime | None = None) -> int:
     """ZR-AI-SEARCH-001 Section 5.1 freshness: a published listing whose
     availability has not been confirmed within availability_freshness_days is
@@ -478,6 +487,7 @@ JOBS: tuple[tuple[str, Callable[[Session], int]], ...] = (
     ("reconcile_listing_fee_refunds", reconcile_listing_fee_refunds),
     ("reconcile_listing_fee_checkouts", reconcile_listing_fee_checkouts),
     ("process_external_outreach", process_external_outreach),
+    ("send_provider_agreements", send_provider_agreements),
     ("expire_external_outreach", expire_external_outreach),
     ("sync_partner_feeds", sync_partner_feeds),
     ("sync_internalised_external_leads", sync_internalised_external_leads),

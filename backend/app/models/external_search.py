@@ -388,6 +388,9 @@ class ExternalMarketLegalPack(Base):
     )
     lead_protection_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     terms_version: Mapped[str] = mapped_column(String(40), nullable=False, default="1")
+    # Schedule A of the provider agreement (ZR-PARTNER-001 section 6), supplied by
+    # Legal per market. An agreement is never sent while it is incomplete.
+    agreement_schedule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     effective_from: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)

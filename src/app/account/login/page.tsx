@@ -26,7 +26,9 @@ const floaters = [
 
 /** Only same-site account paths are followed after login (no open redirect). */
 function safeNextPath(next: string | null): string {
-  return next && next.startsWith("/account/") && !next.startsWith("//") && !next.includes("://") ? next : "/account";
+  // /find-a-room is allowed too: a visitor who signs in to contact an external provider returns to their results.
+  const sameSite = next === "/find-a-room" || (next?.startsWith("/account/") ?? false);
+  return next && sameSite && !next.startsWith("//") && !next.includes("://") ? next : "/account";
 }
 
 export default function UserLoginPage() {

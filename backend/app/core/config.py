@@ -336,6 +336,14 @@ class Settings(BaseSettings):
     # (Parallel, TinyFish, then Brave).
     web_search_provider: str = ""
     external_listing_timeout_seconds: float = 8.0
+    # E-signature for provider agreements (ZR-PARTNER-001 SS9). Provider-neutral:
+    # esign_provider names the adapter ("" = none, nothing is ever sent for signing),
+    # esign_api_url / esign_api_key reach it, and esign_webhook_secret verifies the
+    # signed callback that is the ONLY thing that can execute an agreement.
+    esign_provider: str = ""
+    esign_api_url: str = ""
+    esign_api_key: str = ""
+    esign_webhook_secret: str = ""
     # Partner feed pulls (services/feed_sync.py): UK BLM, US RESO Web API, or
     # Zoiko Rooms' simple CSV/JSON format, configured per registry row.
     partner_feed_timeout_seconds: float = 30.0
@@ -436,12 +444,7 @@ class Settings(BaseSettings):
         machine that sent it, so a localhost link is never useful. Only an explicit PUBLIC_SITE_URL that is a
         public https address (e.g. a staging site) overrides it; FRONTEND_URL is never used for emails."""
         url = self.public_site_url.strip().rstrip("/")
-        is_local = "localhost" in url or "127.0.0.1" in url
-        if url.startswith("https://") and not is_local:
-            return url
-        # Local dev only: an explicit http://localhost PUBLIC_SITE_URL makes email links (password reset,
-        # confirm email, ...) open the local frontend. Never honoured in production, which always gets the live site.
-        if is_local and url.startswith(("http://", "https://")) and not self.is_production:
+        if url.startswith("https://") and "localhost" not in url and "127.0.0.1" not in url:
             return url
         return PRODUCTION_SITE_URL
 
@@ -489,7 +492,8 @@ class Settings(BaseSettings):
 
     @field_validator("google_maps_api_key", "mapbox_access_token",
                      "here_api_key", "public_search_service_token", "parallel_api_key", "tinyfish_api_key",
-                     "brave_search_api_key", "rentcast_api_key", "domain_api_key", mode="before")
+                     "brave_search_api_key", "rentcast_api_key", "domain_api_key",
+                     "esign_api_key", "esign_webhook_secret", mode="before")
     @classmethod
     def _strip_secret(cls, value):
         """Stray whitespace around a key (e.g. in .env) is never part of it;

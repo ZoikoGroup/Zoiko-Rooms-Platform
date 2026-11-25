@@ -131,6 +131,13 @@ from app.models.external_search import (
     ProviderSuppression,
     SourceRightRegistry,
 )
+from app.models.external_release import (
+    ExternalConversionCase,
+    InternalSearchProof,
+    IntroductionRelease,
+    ProviderAgreement,
+    RenterDisclosurePermission,
+)
 
 __all__ = [
     "EmailMessage",
