@@ -499,11 +499,28 @@ class Settings(BaseSettings):
         a blank-only value means "not configured"."""
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("email_provider", mode="before")
+    @classmethod
+    def _normalize_email_provider(cls, value):
+        """"SMTP", " smtp " etc. mean smtp. Anything other than file/smtp is a typo
+        that would otherwise silently fall back to the file outbox and send nothing."""
+        normalized = (value or "file").strip().lower() if isinstance(value, str) else value
+        if normalized not in ("file", "smtp"):
+            raise ValueError(f'EMAIL_PROVIDER must be "file" or "smtp", got {value!r}')
+        return normalized
+
     @model_validator(mode="after")
     def _validate_production(self) -> "Settings":
         if not self.is_production:
             return self
         problems: list[str] = []
+        # With EMAIL_PROVIDER=file every email (signup confirmation, password
+        # reset, alerts...) is written to the server's dev_mail_outbox/ and
+        # reported as delivered -- users silently receive nothing.
+        if self.email_provider != "smtp":
+            problems.append('EMAIL_PROVIDER must be "smtp" in production -- "file" never sends email to users')
+        elif not (self.smtp_host and self.smtp_username and self.smtp_password):
+            problems.append("SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD must be set when EMAIL_PROVIDER=smtp")
         if not self.cookie_secure:
             problems.append("COOKIE_SECURE must be true in production")
         if not self.jwt_secret or self.jwt_secret.strip().lower() in PLACEHOLDER_JWT_SECRETS:

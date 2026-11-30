@@ -21,9 +21,43 @@ def _prod_settings(**overrides) -> Settings:
         cookie_secure=True,
         field_encryption_key=Fernet.generate_key().decode(),
         database_url="sqlite://",
+        email_provider="smtp",
+        smtp_host="smtp.example.test",
+        smtp_username="mailer@example.test",
+        smtp_password="test-smtp-password",
     )
     base.update(overrides)
     return Settings(**base)
+
+
+# --- Email delivery: users silently received nothing while EMAIL_PROVIDER=file ---
+
+
+def test_production_refuses_file_email_provider():
+    with pytest.raises(ValidationError) as exc:
+        _prod_settings(email_provider="file")
+    assert 'EMAIL_PROVIDER must be "smtp" in production' in str(exc.value)
+
+
+def test_production_refuses_smtp_without_credentials():
+    with pytest.raises(ValidationError) as exc:
+        _prod_settings(smtp_password="")
+    assert "SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD must be set" in str(exc.value)
+
+
+def test_email_provider_is_case_and_space_insensitive():
+    assert _prod_settings(email_provider="  SMTP ").email_provider == "smtp"
+
+
+def test_email_provider_typo_is_rejected_everywhere():
+    # A typo used to fall back to the file outbox silently, even in development.
+    with pytest.raises(ValidationError) as exc:
+        Settings(environment="development", database_url="sqlite://", email_provider="smpt")
+    assert 'EMAIL_PROVIDER must be "file" or "smtp"' in str(exc.value)
+
+
+def test_development_still_allows_file_outbox():
+    assert Settings(environment="development", database_url="sqlite://", email_provider="file").email_provider == "file"
 
 
 def test_production_with_secure_config_loads():

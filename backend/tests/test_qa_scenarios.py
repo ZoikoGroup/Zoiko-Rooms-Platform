@@ -630,6 +630,11 @@ def test_F_cookie_flags_production_like():
         # Independent of whatever Stripe config the local .env carries --
         # a test-mode key boots with webhook gaps only logged.
         os.environ['STRIPE_SECRET_KEY']='sk_test_dummy'
+        # Production refuses to boot without real email delivery.
+        os.environ['EMAIL_PROVIDER']='smtp'
+        os.environ['SMTP_HOST']='smtp.example.test'
+        os.environ['SMTP_USERNAME']='mailer@example.test'
+        os.environ['SMTP_PASSWORD']='test-smtp-password'
         from cryptography.fernet import Fernet
         os.environ['FIELD_ENCRYPTION_KEY']=Fernet.generate_key().decode()
         from app.main import app
