@@ -20,15 +20,19 @@ server-side-only attributes that the orchestrator encrypts at rest.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Any, Protocol
 
 import httpx
 
 from app.core.config import settings
+from app.services import source_budget
+from app.services.source_health import health as source_health, parse_retry_after
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +54,16 @@ class ExternalCandidate:
     exact_address: str | None = None
     provider_name: str | None = None
     provider_contact: str | None = None
+    # Whose contact it is: LISTING_OFFICE (an agency) or LISTING_AGENT (a named person). None = unknown (ZR-EXT-OC-002 SS4).
+    provider_contact_kind: str | None = None
+    # Room facts the website card may show (never identify the owner or the exact place).
+    bathrooms: float | None = None
+    square_feet: int | None = None
+    year_built: int | None = None
+    days_on_market: int | None = None
+    image_urls: tuple[str, ...] = ()
+    # Set only on a room reused from the database cache: when its source was really asked.
+    fetched_at: str | None = None
 
     @property
     def dedupe_hash(self) -> str:
@@ -86,6 +100,7 @@ _COUNTRY_ALIASES = {
     "GREAT BRITAIN": "GB", "BRITAIN": "GB", "ENGLAND": "GB", "SCOTLAND": "GB",
     "WALES": "GB", "NORTHERN IRELAND": "GB",
     "AU": "AU", "AUS": "AU", "AUSTRALIA": "AU",
+    "NZ": "NZ", "NZL": "NZ", "NEW ZEALAND": "NZ", "AOTEAROA": "NZ",
     "IN": "IN", "IND": "IN", "INDIA": "IN", "BHARAT": "IN",
 }
 
@@ -122,6 +137,26 @@ def _price_minor(value: Any) -> int | None:
         return None
 
 
+def _number(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _whole(value: Any) -> int | None:
+    number = _number(value)
+    return int(number) if number is not None and number >= 0 else None
+
+
+def _contact_kind(agent: dict[str, Any] | None, office: dict[str, Any] | None) -> str | None:
+    """Which party supplied the contact ``_first_contact`` returns for these (agent first, then office)."""
+    for party, kind in ((agent, "LISTING_AGENT"), (office, "LISTING_OFFICE")):
+        if party and (party.get("email") or party.get("phone")):
+            return kind
+    return None
+
+
 def _first_contact(*parties: dict[str, Any] | None) -> str | None:
     for party in parties:
         if not party:
@@ -146,17 +181,10 @@ class RentCastProvider:
     def configured(self) -> bool:
         return bool(settings.rentcast_api_key)
 
-    def search(self, client: httpx.Client, *, city: str, limit: int) -> list[ExternalCandidate]:
-        res = client.get(
-            self.url,
-            params={"city": city, "status": "Active", "limit": limit},
-            headers={"X-Api-Key": settings.rentcast_api_key, "Accept": "application/json"},
-        )
-        res.raise_for_status()
-        rows = res.json()
+    def _candidates(self, rows: Any) -> list[ExternalCandidate]:
         out: list[ExternalCandidate] = []
         for row in rows if isinstance(rows, list) else []:
-            if not row.get("id"):
+            if not isinstance(row, dict) or not row.get("id"):
                 continue
             out.append(
                 ExternalCandidate(
@@ -174,9 +202,40 @@ class RentCastProvider:
                     provider_name=(row.get("listingAgent") or {}).get("name")
                     or (row.get("listingOffice") or {}).get("name"),
                     provider_contact=_first_contact(row.get("listingAgent"), row.get("listingOffice")),
+                    provider_contact_kind=_contact_kind(row.get("listingAgent"), row.get("listingOffice")),
+                    bathrooms=_number(row.get("bathrooms")),
+                    square_feet=_whole(row.get("squareFootage")),
+                    year_built=_whole(row.get("yearBuilt")),
+                    days_on_market=_whole(row.get("daysOnMarket")),
+                    # RentCast sends no photos; a hand-entered row may list https image links.
+                    image_urls=tuple(
+                        u for u in (row.get("photoUrls") or []) if isinstance(u, str) and u.startswith("https://")
+                    )[:6],
                 )
             )
         return out
+
+    def search(self, client: httpx.Client, *, city: str, limit: int) -> list[ExternalCandidate]:
+        res = client.get(
+            self.url,
+            params={"city": city, "status": "Active", "limit": limit},
+            headers={"X-Api-Key": settings.rentcast_api_key, "Accept": "application/json"},
+        )
+        res.raise_for_status()
+        return self._candidates(res.json())
+
+    def manual_search(self, *, city: str, limit: int) -> list[ExternalCandidate]:
+        """Listings typed by hand into ``settings.rentcast_manual_file`` (same shape as a RentCast
+        row). Makes no request, so it uses none of the monthly allowance."""
+        try:
+            with open(settings.rentcast_manual_file, encoding="utf-8") as fh:
+                rows = json.load(fh)
+        except (OSError, ValueError):
+            logger.warning("RentCast manual listings file could not be read: %s", settings.rentcast_manual_file)
+            return []
+        wanted = city.strip().lower()
+        rows = [r for r in rows if isinstance(r, dict) and str(r.get("city", "")).strip().lower() == wanted]
+        return self._candidates(rows)[:limit]
 
 
 class DomainProvider:
@@ -237,8 +296,69 @@ class DomainProvider:
         return out
 
 
+class TradeMeProvider:
+    """Trade Me Flatmates search (New Zealand), ZR-EXT-API-001 SS4.7:
+    ``GET https://api.trademe.co.nz/v1/Search/Flatmates.json``.
+
+    A flatmates advert is a room in a shared home, so it is room-level inventory. Trade Me's
+    standard terms restrict marketing, copying, combining and resupply, so the registry
+    refuses to enable this source without a recorded written exception (SR-20). Trade Me does
+    not publish the advertiser's contact, so none is ever set.
+
+    The field mapping follows Trade Me's published response shape but has NOT been checked
+    against a live response: the spec requires real sample records before this goes live.
+    """
+
+    source_id = "trademe_nz"
+    countries = frozenset({"NZ"})
+
+    @property
+    def url(self) -> str:
+        return settings.trademe_api_url
+
+    def configured(self) -> bool:
+        return bool(settings.trademe_consumer_key and settings.trademe_consumer_secret)
+
+    def _auth(self) -> str:
+        # OAuth 1.0a PLAINTEXT, application-only (no user token): signature is "<secret>&".
+        return (
+            f'OAuth oauth_consumer_key="{settings.trademe_consumer_key}", '
+            f'oauth_signature_method="PLAINTEXT", oauth_signature="{settings.trademe_consumer_secret}&"'
+        )
+
+    def search(self, client: httpx.Client, *, city: str, limit: int) -> list[ExternalCandidate]:
+        res = client.get(
+            self.url,
+            params={"search_string": city, "rows": limit},
+            headers={"Authorization": self._auth(), "Accept": "application/json"},
+        )
+        res.raise_for_status()
+        body = res.json()
+        rows = body.get("List") if isinstance(body, dict) else None
+        out: list[ExternalCandidate] = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or not row.get("ListingId"):
+                continue
+            listing_id = str(row["ListingId"])
+            out.append(
+                ExternalCandidate(
+                    source_id=self.source_id,
+                    external_id=listing_id,
+                    city=clean_label(row.get("Suburb")) or clean_label(row.get("Region")),
+                    region=clean_label(row.get("Region")),
+                    country="NZ",
+                    room_type="Room in shared home",
+                    advertised_price_minor=_price_minor(row.get("RentPerWeek")),
+                    currency="NZD",
+                    price_period="WEEK",
+                    source_url=f"https://www.trademe.co.nz/{listing_id}",
+                )
+            )
+        return out
+
+
 PROVIDERS: dict[str, ListingProvider] = {
-    p.source_id: p for p in (RentCastProvider(), DomainProvider())
+    p.source_id: p for p in (RentCastProvider(), DomainProvider(), TradeMeProvider())
 }
 
 # Per-process result cache: (source_id, city) -> (expires_at, candidates).
@@ -246,27 +366,70 @@ PROVIDERS: dict[str, ListingProvider] = {
 _cache: dict[tuple[str, str], tuple[float, list[ExternalCandidate]]] = {}
 
 
+def monthly_cap(source_id: str) -> int:
+    return settings.rentcast_monthly_request_cap if source_id == "rentcast" else 0
+
+
 def fetch_candidates(
     provider: ListingProvider, *, city: str, limit: int, ttl_seconds: int
 ) -> list[ExternalCandidate]:
     """Call one provider (or reuse a fresh cached result). Network or
     provider errors return no candidates rather than failing the search."""
+    # Hand-entered listings (RENTCAST_MANUAL_MODE): read from a file, no request, no budget used.
+    manual = getattr(provider, "manual_search", None)
+    if manual is not None and settings.rentcast_manual_mode:
+        return manual(city=city, limit=limit)
     key = (provider.source_id, city.strip().lower())
     now = time.monotonic()
     hit = _cache.get(key)
     if hit and hit[0] > now:
         return hit[1][:limit]
+    # A copy kept in the database by an earlier search (survives restarts, shared by all visitors).
+    from app.services import external_listing_store
+
+    stored = external_listing_store.reuse(provider.source_id, city, limit)
+    if stored is not None:
+        return stored
+    # ZR-EXT-API-001 SR-18: an open breaker (repeated failures or a 429) means no call and
+    # no candidates, never invented availability.
+    if not source_health.allow(provider.source_id):
+        return []
+    # A source that bills past a free allowance is never called beyond the monthly cap.
+    if not source_budget.try_consume(provider.source_id, monthly_cap(provider.source_id)):
+        return []
     try:
         with httpx.Client(
             timeout=settings.external_listing_timeout_seconds, follow_redirects=False
         ) as client:
             candidates = provider.search(client, city=city, limit=limit)
+    except httpx.HTTPStatusError as exc:
+        source_health.record_failure(
+            provider.source_id,
+            status_code=exc.response.status_code,
+            retry_after=parse_retry_after(exc.response.headers.get("Retry-After")),
+        )
+        logger.warning("external listing provider %s failed: HTTP %s", provider.source_id, exc.response.status_code)
+        return []
     except (httpx.HTTPError, ValueError) as exc:
+        source_health.record_failure(provider.source_id)
         logger.warning("external listing provider %s failed: %s", provider.source_id, type(exc).__name__)
         return []
+    source_health.record_success(provider.source_id)
+    # Stamp when the source was really asked, so every later view (from memory or the database) says so
+    # instead of claiming it was checked just now.
+    asked_at = datetime.now(timezone.utc).isoformat()
+    candidates = [replace(c, fetched_at=asked_at) for c in candidates]
+    external_listing_store.remember(provider.source_id, city, candidates)
     if ttl_seconds > 0:
         _cache[key] = (now + ttl_seconds, candidates)
     return candidates[:limit]
+
+
+def forget(source_id: str, external_id: str) -> None:
+    """Drop one withdrawn listing from the in-memory result cache."""
+    for key, (expires, rows) in list(_cache.items()):
+        if key[0] == source_id:
+            _cache[key] = (expires, [c for c in rows if c.external_id != external_id])
 
 
 def clear_cache() -> None:
@@ -274,9 +437,9 @@ def clear_cache() -> None:
     _web_cache.clear()
 
 
-# -- Web search over approved websites (Brave Search API) ----------------------
+# -- Reading search hits from approved websites (no provider is configured) ------
 
-COUNTRY_NAMES = {"GB": "UK", "US": "USA", "AU": "Australia", "IN": "India"}
+COUNTRY_NAMES = {"GB": "UK", "US": "USA", "AU": "Australia", "IN": "India", "NZ": "New Zealand"}
 
 
 @dataclass(frozen=True)
@@ -422,150 +585,20 @@ def _web_hit(url: str, text: str, domains: list[str], market: str) -> WebHit | N
     return WebHit(domain=domain, url=url, **facts)
 
 
-class BraveWebSearch:
-    """Brave Search API restricted to approved sites (Section 6.1 Tier B
-    search API + Tier C approved websites). Zoiko Rooms never fetches the
-    result pages: the search API is the only request made."""
-
-    source_id = "brave_web"
-
-    @property
-    def url(self) -> str:
-        return settings.brave_search_api_url
-
-    def configured(self) -> bool:
-        return bool(settings.brave_search_api_key)
-
-    def search(
-        self, client: httpx.Client, *, city: str, market: str, domains: list[str], limit: int
-    ) -> list[WebHit]:
-        sites = " OR ".join(f"site:{d}" for d in domains)
-        query = f"room to rent {city} {COUNTRY_NAMES.get(market, market)} ({sites})"
-        res = client.get(
-            self.url,
-            params={"q": query, "count": min(max(limit, 1), 20), "safesearch": "strict"},
-            headers={"X-Subscription-Token": settings.brave_search_api_key, "Accept": "application/json"},
-        )
-        res.raise_for_status()
-        results = ((res.json() or {}).get("web") or {}).get("results") or []
-        hits: list[WebHit] = []
-        for item in results:
-            item = item or {}
-            text = f"{item.get('title') or ''} {item.get('description') or ''}"
-            hit = _web_hit(str(item.get("url") or ""), text, domains, market)
-            if hit:
-                hits.append(hit)
-        return hits[:limit]
-
-
-class ParallelWebSearch:
-    """Parallel Search API restricted to approved sites via
-    source_policy.include_domains. Same contract as BraveWebSearch: only the
-    search API is called; only result URLs and the facts extract_listing_facts
-    parses out (rent, bedrooms) are kept -- excerpts and titles are discarded)."""
-
-    source_id = "parallel_web"
-
-    @property
-    def url(self) -> str:
-        return settings.parallel_search_api_url
-
-    def configured(self) -> bool:
-        return bool(settings.parallel_api_key)
-
-    def search(
-        self, client: httpx.Client, *, city: str, market: str, domains: list[str], limit: int
-    ) -> list[WebHit]:
-        country = COUNTRY_NAMES.get(market, market)
-        res = client.post(
-            self.url,
-            json={
-                "objective": (
-                    f"Rooms to live in currently advertised to rent in {city}, {country}: private or shared "
-                    "rooms in flats or houses, PGs and co-living. Not studio flats, shops, offices or other "
-                    "commercial space."
-                ),
-                "search_queries": [f"room to rent {city}", f"{city} rooms to let"],
-                "mode": "fast",
-                "max_chars_total": 4000,
-                "advanced_settings": {
-                    "source_policy": {"include_domains": domains},
-                    # Enough to reach the advertised rent; the text itself is discarded.
-                    "excerpt_settings": {"max_chars_per_result": 400},
-                    "location": market,
-                    "max_results": min(max(limit, 1), 20),
-                },
-            },
-            headers={"x-api-key": settings.parallel_api_key, "Accept": "application/json"},
-        )
-        res.raise_for_status()
-        results = (res.json() or {}).get("results") or []
-        hits: list[WebHit] = []
-        for item in results:
-            item = item or {}
-            text = " ".join([str(item.get("title") or ""), *(str(x) for x in (item.get("excerpts") or []))])
-            hit = _web_hit(str(item.get("url") or ""), text, domains, market)
-            if hit:
-                hits.append(hit)
-        return hits[:limit]
-
-
-class TinyFishWebSearch:
-    """TinyFish Search API. It has no domain-filter parameter, so the query
-    carries site: operators and every result is still checked against the
-    approved domains. Same contract as the others: only the search API is
-    called; only result URLs and the facts extract_listing_facts parses out
-    (rent, bedrooms) are kept -- titles and snippets are discarded."""
-
-    source_id = "tinyfish_web"
-
-    @property
-    def url(self) -> str:
-        return settings.tinyfish_search_api_url
-
-    def configured(self) -> bool:
-        return bool(settings.tinyfish_api_key)
-
-    def search(
-        self, client: httpx.Client, *, city: str, market: str, domains: list[str], limit: int
-    ) -> list[WebHit]:
-        sites = " OR ".join(f"site:{d}" for d in domains)
-        res = client.get(
-            self.url,
-            params={"query": f"rooms to rent {city} {sites}", "location": market},
-            headers={"X-API-Key": settings.tinyfish_api_key, "Accept": "application/json"},
-        )
-        res.raise_for_status()
-        results = (res.json() or {}).get("results") or []
-        hits: list[WebHit] = []
-        for item in results:
-            item = item or {}
-            text = f"{item.get('title') or ''} {item.get('snippet') or ''}"
-            hit = _web_hit(str(item.get("url") or ""), text, domains, market)
-            if hit:
-                hits.append(hit)
-        return hits[:limit]
-
-
-WEB_SEARCH_PROVIDERS = {"tinyfish": TinyFishWebSearch(), "parallel": ParallelWebSearch(), "brave": BraveWebSearch()}
-WebSearchProvider = BraveWebSearch | ParallelWebSearch | TinyFishWebSearch
+# No internet-search provider is used: none of ZR-SEARCH-003, ZR-PARTNER-001 or ZR-EXT-API-001
+# names one (Brave, Parallel and TinyFish were removed). The approved-website plumbing around
+# this stays, but with no provider the approved-website search step finds nothing.
+WebSearchProvider = Any
+WEB_SEARCH_PROVIDERS: dict[str, WebSearchProvider] = {}
 
 
 def web_search_providers() -> list[WebSearchProvider]:
-    """Every internet-search provider with an API key, in the order to try
-    them: WEB_SEARCH_PROVIDER first when set, then TinyFish, Parallel, Brave.
-    The later ones are fallbacks for when an earlier one fails or finds nothing."""
-    configured = [p for p in WEB_SEARCH_PROVIDERS.values() if p.configured()]
-    chosen = WEB_SEARCH_PROVIDERS.get((settings.web_search_provider or "").strip().lower())
-    if chosen in configured:
-        configured.remove(chosen)
-        configured.insert(0, chosen)
-    return configured
+    return []
 
 
 def web_search_provider() -> WebSearchProvider | None:
-    """The first provider web_search_providers() would try."""
-    return next(iter(web_search_providers()), None)
+    return None
+
 
 _web_cache: dict[tuple[str, str, str, tuple[str, ...]], tuple[float, list[WebHit]]] = {}
 

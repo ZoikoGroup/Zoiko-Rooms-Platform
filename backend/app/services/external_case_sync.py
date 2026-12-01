@@ -33,6 +33,8 @@ def _outreaches(db: Session, opp: ExternalOpportunity) -> list[ProviderOutreach]
 def _terminal(db: Session, opp: ExternalOpportunity, outreach: list[ProviderOutreach]) -> str | None:
     if opp.is_duplicate_of_internal:
         return "DUPLICATE"
+    if opp.listing_status == "INACTIVE" or opp.room_availability == "UNAVAILABLE":
+        return "UNAVAILABLE"  # source says it is gone (ZR-EXT-API-001 SR-10)
     if opp.status == "BLOCKED":
         return "CLOSED"
     if not registry.is_fallback_allowed(opp.source_id):

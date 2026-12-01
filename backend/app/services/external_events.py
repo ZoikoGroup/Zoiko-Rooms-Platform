@@ -26,6 +26,7 @@ EVENTS = frozenset({
     "search_indeterminate", "listing_authority_defect", "renter_permission_revoked",
     "agreement_webhook_rejected", "introduction_redeemed", "introduction_redeem_denied",
     "agreement_sent", "agreement_send_blocked", "introduction_delivery_failed",
+    "introduction_prior_exposure_recorded",
 })
 ACTORS = frozenset({"renter", "provider", "system", "visitor"})
 # Values placed in an event must not look like contact data.

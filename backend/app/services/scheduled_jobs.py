@@ -252,6 +252,14 @@ def send_provider_agreements(db: Session) -> int:
     return process_pending_agreements(db)
 
 
+def process_introduction_outbox(db: Session) -> int:
+    """ZR-EXT-OC-002 SS11.1: settle introduction events still pending (a crash or a transient send failure). Every
+    mutable gate is re-checked before each send; one that no longer holds cancels the release instead."""
+    from app.services.introduction_outbox import process_outbox
+
+    return sum(process_outbox(db).values())
+
+
 def remind_hosts_to_reconfirm_availability(db: Session, *, now: datetime | None = None) -> int:
     """ZR-AI-SEARCH-001 Section 5.1 freshness: a published listing whose
     availability has not been confirmed within availability_freshness_days is
@@ -322,6 +330,14 @@ def purge_stale_external_opportunities(db: Session) -> int:
     from app.services.outreach_worker import outreach_worker
 
     return outreach_worker.purge_stale_opportunities(db)
+
+
+def purge_expired_source_records(db: Session) -> int:
+    """ZR-EXT-API-001 SR-22: drop un-acted-on external candidates older than their
+    source's retention_days. Anything tied to an outreach or case is kept as evidence."""
+    from app.services.source_reconcile import purge_expired
+
+    return purge_expired(db)
 
 
 def remind_hosts_of_unconfirmed_payments(db: Session, *, now: datetime | None = None) -> int:
@@ -488,11 +504,13 @@ JOBS: tuple[tuple[str, Callable[[Session], int]], ...] = (
     ("reconcile_listing_fee_checkouts", reconcile_listing_fee_checkouts),
     ("process_external_outreach", process_external_outreach),
     ("send_provider_agreements", send_provider_agreements),
+    ("process_introduction_outbox", process_introduction_outbox),
     ("expire_external_outreach", expire_external_outreach),
     ("sync_partner_feeds", sync_partner_feeds),
     ("sync_internalised_external_leads", sync_internalised_external_leads),
     ("remind_hosts_to_reconfirm_availability", remind_hosts_to_reconfirm_availability),
     ("purge_stale_external_opportunities", purge_stale_external_opportunities),
+    ("purge_expired_source_records", purge_expired_source_records),
     ("route_pending_termination_reviews", route_pending_termination_reviews),
     ("apply_termination_response_deadlines", apply_termination_response_deadlines),
     ("notify_pending_move_outs", notify_pending_move_outs),

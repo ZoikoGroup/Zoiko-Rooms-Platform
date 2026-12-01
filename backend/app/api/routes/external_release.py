@@ -14,11 +14,12 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.api.step_up import require_recent_auth
 from app.core.config import settings
 from app.core.correlation import get_correlation_id
 from app.db.session import get_db
@@ -30,9 +31,14 @@ from app.models.user_account import UserAccount
 from app.services import agreement_signing
 from app.services.agreement_signing import SigningDenied
 from app.services.external_events import emit
+from app.services import introduction_outbox
+from app.services.contact_policy import POLICY_VERSION
+from app.models.external_release import IntroductionReceipt, IntroductionRelease
+from app.services.introduction_release import _hash as _token_hash
 from app.services.release_delivery import NO_APPROVED_CHANNEL, DeliveryFailed, deliver_release_token
 from app.services.search_orchestrator import persist_external_cards
 from app.services.website_card_handle import HandleInvalid, open_handle
+from app.services.external_candidate_gate import room_still_available, source_may_release
 from app.services.external_case_sync import sync_case
 from app.services.esign_webhook import WebhookRejected, apply_event, verify_signature
 from app.services.external_conversion import can_transition, transition
@@ -50,6 +56,8 @@ user_router = APIRouter(
 # The only renter fields that can ever be offered for disclosure.
 PERMITTABLE_FIELDS = ("name", "email", "phone", "message")
 VERIFIED_PROVIDER = "VERIFIED_AUTHORITY"
+# The notice shown to the renter when they authorize a disclosure (ZR-EXT-OC-002 SS9.2); bump when the wording changes.
+NOTICE_VERSION = "ZR-RENTER-NOTICE-1.0"
 # ZR-EXT-006 / ZR-EXT-005 customer copy (Appendix D).
 COPY = {
     "denied": "Your information remains private. The introduction could not be released.",
@@ -125,24 +133,13 @@ def claim_card(
     except HandleInvalid:
         raise HTTPException(status.HTTP_410_GONE, "This search result has expired. Please search again.")
 
-    opp: ExternalOpportunity | None = None
-    private = None
-    if shared_opp_id is not None:
-        opp = db.get(ExternalOpportunity, shared_opp_id)
-        if opp is None:
-            raise HTTPException(status.HTTP_410_GONE, "This search result has expired. Please search again.")
-        private = opp
-    elif cand is not None:
-        opp = (db.query(ExternalOpportunity)
-               .filter_by(discovered_by_user_id=user.id, dedupe_hash=cand.dedupe_hash).first())
-        private = cand
+    from app.services.website_card_claim import claim_sealed
 
-    if opp is None:
-        saved = persist_external_cards(db, [card], user.id, private=[private])
-        opp = db.get(ExternalOpportunity, saved[0].opportunity_id)
-    emit(db, "external_candidate_found", trace_id=get_correlation_id(request), market=opp.market_code,
-         actor="renter", resource_type="external_opportunity", resource_id=str(opp.id),
-         detail=f"source={opp.source_id};channel=website_claim")
+    try:
+        opp = claim_sealed(db, user, trace_id=get_correlation_id(request), card=card, cand=cand,
+                           shared_opp_id=shared_opp_id)
+    except HandleInvalid:
+        raise HTTPException(status.HTTP_410_GONE, "This search result has expired. Please search again.")
     db.commit()
     return {"opportunity_id": opp.id, "external_opportunity_id": opp.external_opportunity_id}
 
@@ -283,8 +280,10 @@ class PermissionBody(BaseModel):
 @user_router.post("/cases/{case_id}/permissions", status_code=201)
 def grant_permission(
     case_id: int, payload: PermissionBody, request: Request,
-    db: Session = Depends(get_db), user: UserAccount = Depends(get_current_user),
+    db: Session = Depends(get_db), user: UserAccount = Depends(require_recent_auth),
 ) -> dict:
+    if not settings.renter_prospect_disclosure_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, COPY["denied"])  # RENTER_PROSPECT_DISCLOSURE_ENABLED is off
     case, opp = _own_case(db, case_id, user)
     sync_case(db, opp, case)
     bad = [f for f in payload.field_set if f not in PERMITTABLE_FIELDS]
@@ -297,6 +296,7 @@ def grant_permission(
         case_id=case.id, renter_user_id=user.id, provider_ref=payload.provider_ref,
         purpose=payload.purpose, field_set=sorted(set(payload.field_set)),
         expires_at=datetime.now(timezone.utc) + timedelta(days=payload.expires_in_days),
+        notice_version=NOTICE_VERSION, policy_version=POLICY_VERSION,
     )
     db.add(perm)
     agreement = (db.query(ProviderAgreement)
@@ -321,6 +321,11 @@ def revoke_permission(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
     if perm.revoked_at is None:
         perm.revoked_at = datetime.now(timezone.utc)
+        # Releases under this permission can no longer be opened; one already opened is recorded as an exposure (Q28, Q29).
+        outcome = introduction_outbox.record_withdrawal(db, perm, now=perm.revoked_at)
+        if outcome["exposed"]:
+            emit(db, "introduction_prior_exposure_recorded", trace_id=get_correlation_id(request), market=case.market_code,
+                 actor="system", resource_type="case", resource_id=str(case.id), detail=f"releases_opened={outcome['exposed']}")
         if can_transition(case.state, "CONSENT_REFUSED") and case.state != "INTRODUCTION_RELEASED":
             _advance(case, "CONSENT_REFUSED")
         emit(db, "renter_permission_revoked", trace_id=get_correlation_id(request), market=case.market_code,
@@ -342,45 +347,74 @@ class ReleaseBody(BaseModel):
 @user_router.post("/cases/{case_id}/release")
 def release(
     case_id: int, payload: ReleaseBody, request: Request,
-    db: Session = Depends(get_db), user: UserAccount = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=8, max_length=80),
+    db: Session = Depends(get_db), user: UserAccount = Depends(require_recent_auth),
 ) -> dict:
+    """Release a renter's chosen fields to one verified provider (ZR-EXT-OC-002 SS11.1).
+
+    The server re-evaluates every gate itself; a client-supplied id authorizes nothing. ``Idempotency-Key`` is
+    required: a repeat of the same key returns the first receipt and never releases or sends twice (Q32). The release,
+    its receipt and the outbox event commit together; delivery re-checks every mutable gate and may be retried safely
+    by the outbox worker (Q33, Q38)."""
+    if not settings.renter_prospect_disclosure_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, COPY["denied"])  # RENTER_PROSPECT_DISCLOSURE_ENABLED is off
+    if not idempotency_key:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "An Idempotency-Key header is required.")
     case, opp = _own_case(db, case_id, user)
+    prior = db.query(IntroductionReceipt).filter_by(case_id=case.id, idempotency_key=idempotency_key).first()
+    if prior is not None:
+        return {"release_id": prior.release_id, "fields_disclosed": prior.field_keys, "status": prior.delivery_state,
+                "delivered_to": "provider", "receipt_id": prior.id, "replayed": True}
     sync_case(db, opp, case)  # a takedown, decline or suppression ends the case before release
     perm = db.get(RenterDisclosurePermission, payload.permission_id)
     agreement = db.get(ProviderAgreement, payload.agreement_id)
     if perm is None or agreement is None or perm.renter_user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
     suppressed = db.query(ProviderSuppression).filter_by(source_id=opp.source_id).first() is not None
-    # The release and the delivery succeed or fail together: the token goes to the
-    # provider's own contact (never back to the renter), and if it cannot be
-    # delivered nothing was released. A savepoint undoes only this step.
+    # A provider with no email on file can never receive the link: refuse before anything is released.
     try:
-        with db.begin_nested():
-            result = release_introduction(
-                db, case=case, permission=perm, agreement=agreement, requested_fields=payload.fields,
-                market_approved=contact_release_allowed(db, case.market_code or opp.market_code),
-                source_rights_valid=registry.is_fallback_allowed(opp.source_id),
-                provider_verified_for_property=opp.verification_status == VERIFIED_PROVIDER,
-                suppressed_or_revoked=suppressed,
-                provider_suspended=opp.status == "BLOCKED",
-            )
-            deliver_release_token(opp, agreement, result.token)
-    except ReleaseDenied as exc:
-        emit(db, "introduction_release_denied", trace_id=get_correlation_id(request), market=case.market_code,
-             actor="renter", resource_type="case", resource_id=str(case.id), detail=f"gates={','.join(exc.reasons)}")
-        db.commit()
-        raise HTTPException(status.HTTP_403_FORBIDDEN, {"message": COPY["denied"], "reasons": exc.reasons})
+        from app.services.external_search_crypto import decrypt_contact
+
+        if "@" not in decrypt_contact(opp.provider_contact_encrypted).strip():
+            raise DeliveryFailed("provider has no email address on file")
     except DeliveryFailed:
         emit(db, "introduction_delivery_failed", trace_id=get_correlation_id(request), market=case.market_code,
              actor="system", resource_type="case", resource_id=str(case.id), detail="no_approved_channel")
         db.commit()
         raise HTTPException(status.HTTP_409_CONFLICT, NO_APPROVED_CHANNEL)
+    try:
+        with db.begin_nested():
+            result = release_introduction(
+                db, case=case, permission=perm, agreement=agreement, requested_fields=payload.fields,
+                market_approved=contact_release_allowed(db, case.market_code or opp.market_code),
+                source_rights_valid=registry.is_fallback_allowed(opp.source_id) and source_may_release(opp.source_id),
+                provider_verified_for_property=opp.verification_status == VERIFIED_PROVIDER,
+                suppressed_or_revoked=suppressed,
+                provider_suspended=opp.status == "BLOCKED",
+                room_still_available=room_still_available(opp),
+            )
+            receipt, event = introduction_outbox.enqueue(
+                db, case=case, release_id=result.release_id, token=result.token, idempotency_key=idempotency_key,
+                field_keys=result.fields_disclosed, results=introduction_outbox.gate_results([]),
+            )
+    except ReleaseDenied as exc:
+        results = introduction_outbox.gate_results(exc.reasons)
+        emit(db, "introduction_release_denied", trace_id=get_correlation_id(request), market=case.market_code,
+             actor="renter", resource_type="case", resource_id=str(case.id),
+             detail=f"gates={','.join(exc.reasons)};gate_hash={introduction_outbox.gate_hash(results)[:16]}")
+        db.commit()
+        raise HTTPException(status.HTTP_403_FORBIDDEN, {"message": COPY["denied"], "reasons": exc.reasons})
+    db.commit()  # release + receipt + outbox event are durable before anything is sent
+    outcome = introduction_outbox.deliver(db, event)
     emit(db, "introduction_released", trace_id=get_correlation_id(request), market=case.market_code,
          actor="renter", resource_type="case", resource_id=str(case.id),
-         detail=f"release={result.release_id};fields={result.fields_disclosed}")
+         detail=f"release={result.release_id};receipt={receipt.id};fields={result.fields_disclosed};delivery={outcome}")
     db.commit()
+    if outcome in ("CANCELLED", "FAILED"):
+        raise HTTPException(status.HTTP_409_CONFLICT, NO_APPROVED_CHANNEL)
     return {"release_id": result.release_id, "fields_disclosed": result.fields_disclosed,
-            "expires_at": result.expires_at.isoformat(), "delivered_to": "provider"}
+            "expires_at": result.expires_at.isoformat(), "delivered_to": "provider", "receipt_id": receipt.id,
+            "status": "DELIVERED" if outcome == "DELIVERED" else "QUEUED"}
 
 
 # --- provider redeem --------------------------------------------------------
@@ -401,7 +435,17 @@ def redeem(payload: RedeemBody, request: Request, db: Session = Depends(get_db))
     db.commit()
     if not allowed:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests. Please wait a moment.")
+    if not settings.partner_secure_inbox_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This introduction link is not valid.")  # PARTNER_SECURE_INBOX_ENABLED is off
     try:
+        pending = db.query(IntroductionRelease).filter_by(token_hash=_token_hash(payload.token)).first()
+        if pending is not None and pending.recipient == payload.provider_ref and pending.used_at is None:
+            # Late policy evaluation at retrieval, not a cached "allow": a revocation, expired agreement, lost authority,
+            # suppression or a rented room stops the retrieval here (Q28, Q30, Q37).
+            late = introduction_outbox.recheck(db, pending)
+            if late:
+                introduction_outbox.cancel(db, pending, None, ",".join(late), datetime.now(timezone.utc))
+                raise ReleaseDenied(late)
         row = redeem_token(db, payload.token, recipient=payload.provider_ref)
     except ReleaseDenied as exc:
         emit(db, "introduction_redeem_denied", trace_id=get_correlation_id(request), market=None,

@@ -25,7 +25,7 @@ import hmac
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -47,7 +47,7 @@ from app.services.source_rights_registry import registry
 
 logger = logging.getLogger(__name__)
 
-TOKEN_TTL_DAYS = 30
+TOKEN_TTL_DAYS = 14  # short-lived (ZR-EXT-OC-002 SS13.1: a forwarded invitation should not stay useful)
 ACCEPTANCE_MODELS = ("CLAIM_AND_LIST", "ONE_OFF_INTRODUCTION")
 
 
@@ -77,6 +77,58 @@ def read_provider_token(token: str) -> int:
     if int(expires) < time.time():
         raise PermissionError("This link has expired.")
     return int(outreach_id)
+
+
+# -- one-time exchange of the emailed link (ZR-EXT-OC-002 SS7, SS13.1) -----------------
+
+SESSION_PREFIX = "ps_"
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class InvitationUsed(PermissionError):
+    """The emailed link was already opened (or this is a copy of it)."""
+
+
+def exchange_invitation(db: Session, invite_token: str, *, now: datetime | None = None) -> tuple[str, datetime]:
+    """Open the emailed link: returns a new session token for this request. The link works once; a second open, or
+    a forwarded copy, raises InvitationUsed. Only hashes are stored. Expired or forged links raise PermissionError."""
+    import secrets
+
+    from app.models.external_search import ProviderPortalSession
+
+    now = now or datetime.now(timezone.utc)
+    outreach_id = read_provider_token(invite_token)          # PermissionError if forged or expired
+    invite_hash = _hash_token(invite_token)
+    if db.query(ProviderPortalSession.id).filter_by(invite_hash=invite_hash).first() is not None:
+        raise InvitationUsed("This link has already been used. Open it from the browser where you first used it, "
+                             "or ask for a new link.")
+    session_token = SESSION_PREFIX + secrets.token_urlsafe(32)
+    expires = now + timedelta(hours=settings.provider_session_ttl_hours)
+    db.add(ProviderPortalSession(outreach_id=outreach_id, invite_hash=invite_hash,
+                                 session_hash=_hash_token(session_token), expires_at=expires))
+    db.flush()
+    return session_token, expires
+
+
+def resolve_provider_token(db: Session, token: str, *, allow_invitation: bool = False, now: datetime | None = None) -> int:
+    """Outreach id for a portal call. A session token is always accepted until it expires. The emailed invitation
+    link is accepted only where ``allow_invitation`` is set (opting out), never to read or act on the request."""
+    from app.models.external_search import ProviderPortalSession
+
+    now = now or datetime.now(timezone.utc)
+    if token.startswith(SESSION_PREFIX):
+        row = db.query(ProviderPortalSession).filter_by(session_hash=_hash_token(token)).first()
+        expires = row.expires_at if row is not None and row.expires_at.tzinfo else (
+            row.expires_at.replace(tzinfo=timezone.utc) if row is not None else None)
+        if row is None or expires <= now:
+            raise PermissionError("This session has ended. Open the link in your email again, or ask for a new link.")
+        return row.outreach_id
+    if allow_invitation:
+        return read_provider_token(token)
+    raise PermissionError("Open the link from your email first.")
 
 
 def provider_links(outreach_id: int) -> dict[str, str]:
@@ -152,8 +204,10 @@ def one_off_intro_enabled(db: Session, market: str | None) -> bool:
     commercial policy for that model exists for the market (Section 9 step 4)."""
     from app.models.external_search import ExternalCommercialPolicy
 
-    if not market:
-        return False
+    from app.core.config import settings
+
+    if not market or not settings.external_partner_fee_sharing_enabled:
+        return False  # ZR-EXT-DQ-001 SS9.3: no fee model while the environment switch is off
     return db.scalar(
         select(ExternalCommercialPolicy.id).where(
             ExternalCommercialPolicy.market_code == market,

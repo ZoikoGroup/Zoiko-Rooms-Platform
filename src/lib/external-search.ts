@@ -124,6 +124,21 @@ export interface OutreachQueueItem {
   requestedAt: string | null;
   requestedByUserId: number;
   requestedByEmail: string | null;
+  sourceId: string;
+  roomType: string | null;
+  inventoryScope: string | null;
+  priceMinor: number | null;
+  currency: string | null;
+  pricePeriod: string | null;
+  providerName: string | null;
+  contactAvailable: boolean;
+}
+
+export interface OutreachDetail extends OutreachQueueItem {
+  exactAddress: string | null;
+  sourceUrl: string | null;
+  providerContact: string | null;
+  providerResponse: string | null;
 }
 
 type Json = Record<string, unknown>;
@@ -215,6 +230,14 @@ function toOutreachQueueItem(raw: Json): OutreachQueueItem {
     requestedAt: (raw.requested_at as string | null) ?? null,
     requestedByUserId: Number(raw.requested_by_user_id ?? 0),
     requestedByEmail: (raw.requested_by_email as string | null) ?? null,
+    sourceId: String(raw.source_id ?? ""),
+    roomType: (raw.room_type as string | null) ?? null,
+    inventoryScope: (raw.inventory_scope as string | null) ?? null,
+    priceMinor: raw.advertised_price_minor == null ? null : Number(raw.advertised_price_minor),
+    currency: (raw.advertised_price_currency as string | null) ?? null,
+    pricePeriod: (raw.price_period as string | null) ?? null,
+    providerName: (raw.provider_name as string | null) ?? null,
+    contactAvailable: Boolean(raw.contact_available),
   };
 }
 
@@ -278,6 +301,30 @@ export async function listExternalOutreachQueue(limit = 50, signal?: AbortSignal
   const rows = await request<Json[]>(`/api/admin/external-search/outreach?limit=${limit}`, { signal });
   return rows.map((r) => toOutreachQueueItem(r as Json));
 }
+/** Admin: one request with the provider's contact (reading it is audited). */
+export async function getExternalOutreachDetail(outreachId: number): Promise<OutreachDetail> {
+  const raw = await request<Json>(`/api/admin/external-search/outreach/${outreachId}`);
+  return {
+    ...toOutreachQueueItem(raw),
+    exactAddress: (raw.exact_address as string | null) ?? null,
+    sourceUrl: (raw.source_url as string | null) ?? null,
+    providerContact: (raw.provider_contact as string | null) ?? null,
+    providerResponse: (raw.provider_response as string | null) ?? null,
+  };
+}
+
+/** Admin: send the provider invitation now. `contactEmail` only when no contact is on file. */
+export async function sendExternalOutreachInvitation(
+  outreachId: number,
+  contactEmail?: string
+): Promise<{ outreachId: number; outreachStatus: string }> {
+  const raw = await request<Json>(`/api/admin/external-search/outreach/${outreachId}/send`, {
+    method: "POST",
+    body: JSON.stringify(contactEmail ? { contact_email: contactEmail } : {}),
+  });
+  return { outreachId: Number(raw.outreach_id), outreachStatus: String(raw.outreach_status) };
+}
+
 // ---------------------------------------------------------------------------
 // Provider journey (ZR-AI-SEARCH-001 Sections 9 and 11)
 // ---------------------------------------------------------------------------
@@ -387,6 +434,29 @@ function toRenterView(r: Json): RenterRequestView {
 }
 
 const PORTAL = "/api/public/provider";
+
+/**
+ * Open the emailed link. It works once: the server swaps it for a session token that every other call below uses.
+ * The token is kept for this browser tab only (sessionStorage), so a reload keeps working but a forwarded copy of
+ * the email link, opened elsewhere, gets nothing. The emailed link itself still works for opting out.
+ */
+export async function openProviderSession(inviteToken: string): Promise<string> {
+  const key = `zr-provider-session:${inviteToken.slice(-24)}`;
+  try {
+    const saved = window.sessionStorage.getItem(key);
+    if (saved) return saved;
+  } catch {
+    /* storage can be blocked; fall through to a fresh exchange */
+  }
+  const r = await request<Json>(`${PORTAL}/exchange`, { method: "POST", body: JSON.stringify({ token: inviteToken }) });
+  const session = String(r.session_token);
+  try {
+    window.sessionStorage.setItem(key, session);
+  } catch {
+    /* the session still works for this page load */
+  }
+  return session;
+}
 
 /** Provider (no account): the request behind their signed link. */
 export async function getProviderRequest(token: string): Promise<ProviderRequestView> {

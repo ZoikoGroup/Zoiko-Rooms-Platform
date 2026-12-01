@@ -66,8 +66,25 @@ describe("searchExternalRooms", () => {
     expect(out.cards).toEqual([]);
   });
 
-  it("offers only the four markets the backend can search", () => {
-    expect(EXTERNAL_MARKETS.map((m) => m.code)).toEqual(["GB", "US", "AU", "IN"]);
+  it("offers only the five markets the backend can search", () => {
+    expect(EXTERNAL_MARKETS.map((m) => m.code)).toEqual(["GB", "US", "AU", "IN", "NZ"]);
+  });
+});
+
+describe("a cancelled request", () => {
+  it("is an abort, not a 'Server disconnected' error, so typing more never shows a false server error", async () => {
+    const abort = Object.assign(new Error("aborted"), { name: "AbortError" });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+    const err = await searchExternalRooms("Dallas", "US").catch((e) => e);
+    expect(err).not.toBeInstanceOf(ApiError);
+    expect(err.name).toBe("AbortError");
+  });
+
+  it("a genuinely unreachable server is still reported as disconnected", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const err = await searchExternalRooms("Dallas", "US").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toMatch(/server disconnected/i);
   });
 });
 

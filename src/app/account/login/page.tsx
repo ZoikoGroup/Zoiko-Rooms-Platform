@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { userLogin } from "@/lib/user-auth";
 import { ApiError } from "@/lib/api-client";
+import { safeNextPath } from "@/lib/safe-next";
 
 const perks = [
   { icon: BedDouble, text: "Rent a room" },
@@ -23,13 +24,6 @@ const floaters = [
   { icon: Building2, className: "right-[10%] top-[14%]", delay: "0.8s", size: "h-8 w-8" },
   { icon: ShieldCheck, className: "left-[12%] bottom-[16%]", delay: "1.6s", size: "h-9 w-9" },
 ];
-
-/** Only same-site account paths are followed after login (no open redirect). */
-function safeNextPath(next: string | null): string {
-  // /find-a-room is allowed too: a visitor who signs in to contact an external provider returns to their results.
-  const sameSite = next === "/find-a-room" || (next?.startsWith("/account/") ?? false);
-  return next && sameSite && !next.startsWith("//") && !next.includes("://") ? next : "/account";
-}
 
 export default function UserLoginPage() {
   const router = useRouter();

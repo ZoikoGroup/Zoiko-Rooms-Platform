@@ -1,4 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import USER_COOKIE_NAME, get_current_user
@@ -99,6 +100,25 @@ def login_user(payload: UserLoginRequest, response: Response, db: Session = Depe
 
     _set_user_cookie(response, user.email)
     return user
+
+
+class _StepUpBody(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/step-up")
+def step_up(
+    payload: _StepUpBody, response: Response,
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """Confirm the password again to get a fresh session (ZR-EXT-OC-002 SS9.2). Needed before a renter authorizes or
+    releases a disclosure; the same attempt limit as signing in applies."""
+    if not login_limiter.allow(f"step-up:{user.email.lower()}"):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Please wait a moment and try again.")
+    if authenticate_user(db, user.email, payload.password) is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That password is not correct")
+    _set_user_cookie(response, user.email)
+    return {"ok": True}
 
 
 @router.post("/logout")

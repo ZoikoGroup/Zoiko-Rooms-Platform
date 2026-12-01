@@ -94,8 +94,9 @@ def test_full_journey(client, db_session):
     body = _sent_email(db_session, po)
     assert po.outreach_status == "SENT"
     assert "from 1 November" in body and "GBP 900-1000" in body and "Occupants" not in body
-    token = journey.provider_links(po.id)["token"]
-    assert token in body
+    invite = journey.provider_links(po.id)["token"]
+    token = client.post(f"{PORTAL}/exchange", json={"token": invite}).json()["session_token"]
+    assert invite in body
 
     # The provider's page shows the consented demand, never the renter.
     view = client.post(f"{PORTAL}/request", json={"token": token}).json()
@@ -134,7 +135,8 @@ def test_claim_and_list_then_internalise_and_payment_guard(client, db_session):
     renter = _make_user(db_session)
     opp = _opportunity(db_session)
     po = _request(client, db_session, renter, opp)
-    token = journey.provider_links(po.id)["token"]
+    invite = journey.provider_links(po.id)["token"]
+    token = client.post(f"{PORTAL}/exchange", json={"token": invite}).json()["session_token"]
     client.post(f"{PORTAL}/respond", json={"token": token, "decision": "ACCEPT", "model": "CLAIM_AND_LIST",
                                           "accepted_terms": True})
 
@@ -176,7 +178,8 @@ def test_opt_out_suppresses_future_outreach(client, db_session):
     renter = _make_user(db_session)
     opp = _opportunity(db_session)
     po = _request(client, db_session, renter, opp)
-    token = journey.provider_links(po.id)["token"]
+    invite = journey.provider_links(po.id)["token"]
+    token = client.post(f"{PORTAL}/exchange", json={"token": invite}).json()["session_token"]
     assert client.post(f"{PORTAL}/opt-out", json={"token": token}).json() == {"opted_out": True}
     assert db_session.query(ProviderSuppression).count() == 1
     db_session.refresh(po)
@@ -215,7 +218,8 @@ def test_market_without_outreach_or_channel_fails_closed(db_session):
 def test_release_needs_market_permission(client, db_session):
     renter = _make_user(db_session)
     po = _request(client, db_session, renter, _opportunity(db_session))
-    token = journey.provider_links(po.id)["token"]
+    invite = journey.provider_links(po.id)["token"]
+    token = client.post(f"{PORTAL}/exchange", json={"token": invite}).json()["session_token"]
     client.post(f"{PORTAL}/respond", json={"token": token, "decision": "ACCEPT", "model": "CLAIM_AND_LIST", "accepted_terms": True})
     pack = db_session.query(ExternalMarketLegalPack).filter_by(market_code="GB").one()
     pack.direct_contact_release_enabled = False
@@ -234,7 +238,8 @@ def test_forged_or_expired_links_are_refused(client, db_session, monkeypatch):
 def test_one_off_introduction_only_where_enabled(client, db_session):
     renter = _make_user(db_session)
     po = _request(client, db_session, renter, _opportunity(db_session))
-    token = journey.provider_links(po.id)["token"]
+    invite = journey.provider_links(po.id)["token"]
+    token = client.post(f"{PORTAL}/exchange", json={"token": invite}).json()["session_token"]
     assert client.post(f"{PORTAL}/request", json={"token": token}).json()["options"] == ["CLAIM_AND_LIST"]
     res = client.post(f"{PORTAL}/respond", json={"token": token, "decision": "ACCEPT",
                                                  "model": "ONE_OFF_INTRODUCTION", "accepted_terms": True})
@@ -248,6 +253,10 @@ def test_renter_report_and_admin_takedown(client, db_session):
                       cookies=auth_user_cookie(renter))
     assert res.status_code == 200
     assert db_session.query(ExternalOpportunityReport).count() == 1
+    db_session.refresh(opp)
+    assert opp.status == "BLOCKED"            # ZR-EXT-DQ-001: a stale report withdraws the lead at once
+    opp.status = "EXTERNAL_DISCOVERED"        # ...so put it back to exercise the admin takedown separately
+    db_session.flush()
 
     db_session.add(SourceRightRegistry(source_id="s1", source_name_internal="s1", territories=["GB"],
                                        acquisition_mode="LICENSED_API", status="ACTIVE"))

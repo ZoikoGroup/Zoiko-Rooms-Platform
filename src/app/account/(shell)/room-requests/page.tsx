@@ -19,6 +19,7 @@ const RESPONSE_TEXT: Record<string, string> = {
   ACCEPTED: "Provider accepted",
   DECLINED: "Provider declined",
   NO_RESPONSE: "No response",
+  UNREACHABLE: "We couldn't reach the provider",
 };
 
 /** ZR-AI-SEARCH-001 Sections 9 and 11: the renter's requests for Zoiko Rooms
@@ -141,7 +142,9 @@ function RequestCard({ item, onChange }: { item: RenterRequestView; onChange: (v
         <p className="text-sm text-slate-500">
           {item.providerResponse === "DECLINED"
             ? "The provider declined. Try another room."
-            : "We'll let you know when the provider responds. Your contact details are not shared."}
+            : item.providerResponse === "UNREACHABLE"
+              ? "We have no way to contact the advertiser of this room, so we couldn't take your request further. Nothing about you was shared. Try another room on Find a Room."
+              : "We'll let you know when the provider responds. Your contact details are not shared."}
         </p>
       )}
 

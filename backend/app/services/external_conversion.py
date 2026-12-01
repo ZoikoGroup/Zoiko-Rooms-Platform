@@ -66,6 +66,7 @@ class ReleaseFacts:
     fraud_flag: bool = False
     provider_suspended: bool = False
     cross_region_transfer_approved: bool = True
+    room_still_available: bool = True  # False once the source reports it gone or stale (SR-10)
     state: str = "DISCOVERED"
 
 
@@ -84,6 +85,7 @@ def release_blockers(f: ReleaseFacts) -> list[str]:
         (not f.fraud_flag, "FRAUD_FLAG"),
         (not f.provider_suspended, "PROVIDER_SUSPENDED"),
         (f.cross_region_transfer_approved, "CROSS_REGION_TRANSFER_BLOCKED"),
+        (f.room_still_available, "ROOM_UNAVAILABLE_OR_STALE"),
         (f.state == "INTRODUCTION_AUTHORIZED", "CASE_NOT_AUTHORIZED"),
     )
     return [code for ok, code in checks if not ok]

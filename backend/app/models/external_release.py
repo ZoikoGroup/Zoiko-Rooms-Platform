@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -99,6 +99,9 @@ class RenterDisclosurePermission(Base):
     purpose: Mapped[str] = mapped_column(String(80), nullable=False)
     field_set: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     legal_basis: Mapped[str] = mapped_column(String(60), nullable=False, default="CONSENT")
+    # The notice and policy the renter was shown / that applied when they agreed (ZR-EXT-OC-002 SS9.2).
+    notice_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    policy_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -126,3 +129,89 @@ class IntroductionRelease(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     released_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # Set when the renter withdraws or authority/agreement ends; a revoked release can no longer be opened.
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set when the provider had already opened it before it was revoked: a recorded exposure (Q29).
+    exposure_logged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ExternalDiscoveryJob(Base):
+    """A server-requested external discovery run (ZR-EXT-API-001 SS9). Holds only coarse
+    counts, never a provider contact or a renter identity."""
+
+    __tablename__ = "external_discovery_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    search_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    market_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="QUEUED")  # COMPLETED | BLOCKED | FAILED
+    blocked_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    candidate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source_counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    dropped_counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ContactDecision(Base):
+    """One recorded outreach-channel decision (ZR-EXT-OC-002 SS5.1 DECIDE_CONTACT). Append-only: CONTACT_ALLOWED
+    or CONTACT_BLOCKED with every reason and the policy version, so no message goes out without a receipt."""
+
+    __tablename__ = "contact_decisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opportunity_id: Mapped[int | None] = mapped_column(
+        ForeignKey("external_opportunities.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # "source:external_id" for a stored room that has no lead yet (the admin invitation path).
+    room_ref: Mapped[str | None] = mapped_column(String(260), nullable=True, index=True)
+    channel: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decision: Mapped[str] = mapped_column(String(20), nullable=False)  # CONTACT_ALLOWED | CONTACT_BLOCKED | CONTACT_UNRESOLVED
+    reasons: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    subscriber_class: Mapped[str | None] = mapped_column(String(20), nullable=True)  # CORPORATE | INDIVIDUAL
+    policy_version: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class IntroductionReceipt(Base):
+    """Append-only receipt for one introduction attempt (ZR-EXT-OC-002 SS11). Holds which gates passed (and a hash
+    of that result), the field KEYS released (never values), and the delivery state. ``(case_id, idempotency_key)``
+    is unique, so a repeated request returns this receipt instead of releasing twice."""
+
+    __tablename__ = "introduction_receipts"
+    __table_args__ = (UniqueConstraint("case_id", "idempotency_key", name="uq_intro_receipt_case_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    case_id: Mapped[int] = mapped_column(
+        ForeignKey("external_conversion_cases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    release_id: Mapped[int | None] = mapped_column(
+        ForeignKey("introduction_releases.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    gate_results: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    gate_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    field_keys: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # PENDING | DELIVERED | FAILED | CANCELLED | BLOCKED
+    delivery_state: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    data_retention_rule: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PartnerEventOutbox(Base):
+    """Transactional outbox (ZR-EXT-OC-002 SS11.1): the event is committed with the release, delivery happens after,
+    and a worker retries what is still pending after re-checking every mutable gate. At-least-once, never blind."""
+
+    __tablename__ = "partner_event_outbox"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    aggregate_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)  # the IntroductionRelease id
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)  # INTRODUCTION_READY
+    payload_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # the one-time token; wiped when done
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING", index=True)  # PENDING|DELIVERED|CANCELLED|FAILED
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

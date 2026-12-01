@@ -68,6 +68,7 @@ def release_introduction(
     fraud_flag: bool = False,
     provider_suspended: bool = False,
     cross_region_transfer_approved: bool = True,
+    room_still_available: bool = True,
 ) -> ReleaseResult:
     now = datetime.now(timezone.utc)
     reasons: list[str] = []
@@ -95,6 +96,7 @@ def release_introduction(
         fraud_flag=fraud_flag,
         provider_suspended=provider_suspended,
         cross_region_transfer_approved=cross_region_transfer_approved,
+        room_still_available=room_still_available,
         state=case.state,
     )
     reasons += release_blockers(facts)
@@ -136,6 +138,8 @@ def redeem_token(db: Session, token: str, *, recipient: str) -> IntroductionRele
         raise ReleaseDenied(["TOKEN_INVALID"])
     if row.recipient != recipient:
         raise ReleaseDenied(["RECIPIENT_MISMATCH"])
+    if row.revoked_at is not None:
+        raise ReleaseDenied(["RELEASE_REVOKED"])  # withdrawn by the renter, or authority / agreement ended
     if row.used_at is not None:
         raise ReleaseDenied(["TOKEN_ALREADY_USED"])
     if _aware(row.expires_at) <= datetime.now(timezone.utc):

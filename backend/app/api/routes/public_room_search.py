@@ -41,7 +41,10 @@ from app.models.external_release import InternalSearchProof
 from app.services.external_events import emit
 from app.services.search_orchestrator import SearchQuery, orchestrator, section_15_fields
 from app.services.web_search_eligibility import authority_defect_listing_ids
-from app.services.website_card_handle import seal
+from app.services.external_inventory import classify_scope
+from app.services.external_candidate_gate import filter_external
+from app.services.external_reachability import apply_reachability
+from app.services.website_card_handle import card_ref, seal
 from app.services.search_proof import sign_zero_match, verify_zero_match, web_criteria
 
 logger = logging.getLogger(__name__)
@@ -95,6 +98,12 @@ class PublicRoomSearchResponse(BaseModel):
     # Opaque sealed handles, one per external card in the same order. A signed-in
     # renter exchanges one for a contactable opportunity (external_release /claim-card).
     external_handles: list[str] = []
+    # A stable, opaque reference per external card (same order). Unlike a handle it does not expire or change
+    # between searches, so a visitor who clicked "interested", then signed in, can be taken back to the SAME
+    # room after a fresh search. It is a keyed hash: it cannot be reversed to the source or the listing id.
+    external_refs: list[str] = []
+    # "Last checked ..." (or "Live") per external card, same order. Never claims real-time for a polled feed.
+    external_freshness: list[str] = []
 
 
 # Appendix D customer copy, keyed by code, so the website renders the approved wording.
@@ -136,6 +145,40 @@ def _principal(request: Request, service_token: str | None, visitor_id: str | No
         request.client.host if request.client else "unknown"
     )
     return "rooms:ip:" + hashlib.sha256(ip.encode()).hexdigest()[:32]
+
+
+def _hash_ref(value: str) -> str:
+    """A short, readable reference for a hash. A run of nine digits would be taken for a phone number by the
+    event log's contact-data check, so the 16 characters are split in two with a letter between."""
+    return f"{value[:8]}x{value[8:16]}"
+
+
+def _checked_at(privates, i: int):
+    """When a room reused from the database cache was really fetched, else None."""
+    fetched = getattr(privates[i], "fetched_at", None) if i < len(privates) else None
+    try:
+        return datetime.fromisoformat(fetched) if fetched else None
+    except ValueError:
+        return None
+
+
+def _room_details(private) -> dict | None:
+    """Facts about the room for the visitor's card. Only plain numbers and https photo links: no owner,
+    contact, address, source link or listing id."""
+    if private is None:
+        return None
+    details = {
+        "bedrooms": getattr(private, "bedrooms", None),
+        "bathrooms": getattr(private, "bathrooms", None),
+        "square_feet": getattr(private, "square_feet", None),
+        "year_built": getattr(private, "year_built", None),
+        "days_on_market": getattr(private, "days_on_market", None),
+        "inventory_scope": getattr(private, "inventory_scope", None)
+        or classify_scope(getattr(private, "room_type", None), getattr(private, "bedrooms", None)),
+        "photos": [u for u in (getattr(private, "image_urls", None) or ()) if str(u).startswith("https://")][:6],
+    }
+    details = {k: v for k, v in details.items() if v not in (None, [], ())}
+    return details or None
 
 
 @router.post("/search", response_model=PublicRoomSearchResponse)
@@ -210,7 +253,7 @@ def public_room_search(
             ))
             emit(db, "internal_zero_confirmed", trace_id=get_correlation_id(request), market=None,
                  actor="visitor", resource_type="search", resource_id=probe_id,
-                 detail=f"snapshot={proof.snapshot_version};filter={proof.filter_hash[:16]};channel=website")
+                 detail=f"snapshot={proof.snapshot_version};filter={_hash_ref(proof.filter_hash)};channel=website")
     elif internal_count > 0:
         allow_external = False
 
@@ -238,6 +281,19 @@ def public_room_search(
         if matches == 0 and state_value == "INTERNAL_VERIFIED":
             state_value, route, ext_status = "INTERNAL_ZERO", "NONE", "INTERNAL_ELIGIBILITY_FILTERED"
             disclosure = MESSAGE_COPY["ZR-SRCH-002"]
+    # ZR-EXT-API-001: licence, room-level and freshness gate on what the orchestrator found.
+    # It only removes cards; a removed card takes its private record (and handle) with it.
+    gate = filter_external(disc.external_matches, result.external_private)
+    # Last, so a request is only ever spent on a room that passed every other rule: keep only rooms we can reach.
+    gate = apply_reachability(db, gate)
+    for source_id, reason in gate.dropped:
+        emit(db, "source_access_denied", trace_id=get_correlation_id(request), market=None,
+             actor="system", resource_type="external_source", resource_id=source_id or "-",
+             detail=f"reason={reason};channel=website")
+    ext_cards, ext_privates = gate.cards, gate.privates
+    if disc.external_matches and not ext_cards and state_value == "EXTERNAL_DISCOVERED":
+        state_value, route, ext_status = "INTERNAL_ZERO", "NONE", "EXTERNAL_RIGHTS_FILTERED"
+        disclosure = MESSAGE_COPY["ZR-SRCH-002"]
     # The orchestrator's audit rows and nothing else are kept for visitors.
     db.commit()
 
@@ -248,21 +304,25 @@ def public_room_search(
         ExternalCardResult.model_validate(
             {
                 **card.model_dump(),
-                "last_seen_at": card.last_seen_at or discovered_at,
-                **section_15_fields(card, None, card.last_seen_at or discovered_at),
+                "last_seen_at": _checked_at(ext_privates, i) or card.last_seen_at or discovered_at,
+                **section_15_fields(card, None, _checked_at(ext_privates, i) or card.last_seen_at or discovered_at),
+                "room_details": _room_details(ext_privates[i] if i < len(ext_privates) else None),
             }
         )
-        for card in disc.external_matches
+        for i, card in enumerate(ext_cards)
     ]
     # One sealed handle per external card (same order) so a signed-in renter can
     # act on it; the private source record never leaves the server.
-    privates = result.external_private
     handles = [
-        seal(card, privates[i] if i < len(privates) else None)
-        for i, card in enumerate(disc.external_matches)
+        seal(card, ext_privates[i] if i < len(ext_privates) else None)
+        for i, card in enumerate(ext_cards)
     ]
     return PublicRoomSearchResponse(
         external_handles=handles,
+        external_refs=[
+            card_ref(ext_privates[i] if i < len(ext_privates) else None, card) for i, card in enumerate(ext_cards)
+        ],
+        external_freshness=gate.freshness,
         query_id=disc.query_id,
         search_route=route,
         external_search_status=ext_status,

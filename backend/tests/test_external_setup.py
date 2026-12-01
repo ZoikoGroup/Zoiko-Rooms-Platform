@@ -90,9 +90,9 @@ def test_enable_flags_turns_on_discovery_but_never_billing(db_session):
 def test_status_reports_keys_as_set_or_not_never_their_values(db_session, monkeypatch):
     from app.core.config import settings
     setup.ensure_sources(db_session)
-    monkeypatch.setattr(settings, "tinyfish_api_key", "super-secret-value")
+    monkeypatch.setattr(settings, "rentcast_api_key", "super-secret-value")
     out = setup.status(db_session)
-    tf = next(s for s in out["sources"] if s["source_id"] == "tinyfish_web")
+    tf = next(s for s in out["sources"] if s["source_id"] == "rentcast")
     assert tf["key_set"] is True
     assert "super-secret-value" not in str(out)
     assert out["flags"]["external.referral_billing"] is False
@@ -103,6 +103,8 @@ def test_whole_setup_makes_the_website_search_return_a_card(client, db_session, 
     website search shows a masked, unverified external card with a handle."""
     from app.core.config import settings
     from app.services import external_providers as ep
+
+    monkeypatch.setattr(settings, "rentcast_public_external_cards_enabled", True)  # ZR-EXT-DQ-001 kill switch
 
     class FakeRentCast:
         source_id, countries, url = "rentcast", frozenset({"US"}), "https://api.rentcast.io/v1/listings"

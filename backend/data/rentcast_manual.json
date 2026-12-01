@@ -1,0 +1,63 @@
+[
+  {
+    "id": "manual-dallas-001",
+    "formattedAddress": "SAMPLE - replace with the real address, Dallas, TX 75201",
+    "city": "Dallas",
+    "state": "TX",
+    "propertyType": "Apartment",
+    "bedrooms": 2,
+    "bathrooms": 1,
+    "price": 1650,
+    "status": "Active",
+    "listingAgent": {
+      "name": "TEST AGENT - replace",
+      "email": "REPLACE-WITH-YOUR-TEST-INBOX@example.com",
+      "phone": "+1 555 000 0000"
+    },
+    "squareFootage": 950,
+    "yearBuilt": 1998,
+    "daysOnMarket": 12
+  },
+  {
+    "id": "manual-dallas-002",
+    "formattedAddress": "SAMPLE - replace with the real address, Dallas, TX 75204",
+    "city": "Dallas",
+    "state": "TX",
+    "propertyType": "Condo",
+    "bedrooms": 1,
+    "bathrooms": 1,
+    "price": 1400,
+    "status": "Active",
+    "squareFootage": 700,
+    "yearBuilt": 2005,
+    "daysOnMarket": 5
+  },
+  {
+    "id": "manual-houston-001",
+    "formattedAddress": "SAMPLE - replace with the real address, Houston, TX 77002",
+    "city": "Houston",
+    "state": "TX",
+    "propertyType": "Townhouse",
+    "bedrooms": 3,
+    "bathrooms": 2.5,
+    "squareFootage": 1450,
+    "yearBuilt": 2012,
+    "daysOnMarket": 8,
+    "price": 2100,
+    "status": "Active"
+  },
+  {
+    "id": "manual-houston-002",
+    "formattedAddress": "SAMPLE - replace with the real address, Houston, TX 77006",
+    "city": "Houston",
+    "state": "TX",
+    "propertyType": "Apartment",
+    "bedrooms": 1,
+    "bathrooms": 1,
+    "squareFootage": 640,
+    "yearBuilt": 2019,
+    "daysOnMarket": 3,
+    "price": 1350,
+    "status": "Active"
+  }
+]

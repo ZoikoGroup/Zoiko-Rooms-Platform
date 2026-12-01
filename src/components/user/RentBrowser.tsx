@@ -173,6 +173,10 @@ export function RentBrowser() {
   // Search Bar States
   const [locationInput, setLocationInput] = useState(initial.city);
   const [activeLocationQuery, setActiveLocationQuery] = useState(initial.city);
+  // The place the OTHER sources are asked about. Unlike the Zoiko Rooms results, which follow every pause in
+  // typing, this changes only when the visitor presses Search, picks a recent search or an area, or arrives with a
+  // place in the address. A source request is spent per place, so half-typed words must never reach it.
+  const [externalCity, setExternalCity] = useState(initial.city);
   const [moveInDate, setMoveInDate] = useState(initial.moveIn);
   const [stayMonths, setStayMonths] = useState(initial.stayMonths); // 0 = Flexible
 
@@ -334,6 +338,7 @@ export function RentBrowser() {
     e.preventDefault();
     const q = locationInput.trim();
     setActiveLocationQuery(q);
+    setExternalCity(q);
     if (q && !recentSearches.includes(q)) {
       setRecentSearches((prev) => [q, ...prev.slice(0, 3)]);
     }
@@ -342,6 +347,7 @@ export function RentBrowser() {
   const handlePickRecent = (item: string) => {
     setLocationInput(item);
     setActiveLocationQuery(item);
+    setExternalCity(item);
   };
 
   const handleClearRecent = () => {
@@ -487,6 +493,7 @@ export function RentBrowser() {
   const resetFilters = () => {
     setLocationInput("");
     setActiveLocationQuery("");
+    setExternalCity("");
     setPriceFilter("all");
     setRoomTypeFilter("all");
     setFurnishedFilter("all");
@@ -954,6 +961,7 @@ export function RentBrowser() {
                 onSelect={(areaName) => {
                   setLocationInput(areaName);
                   setActiveLocationQuery(areaName);
+                  setExternalCity(areaName);
                   showToast(`Filtered by ${areaName}`);
                 }}
               />
@@ -1019,7 +1027,38 @@ export function RentBrowser() {
           </div>
 
           {/* ZR-SEARCH-003: only after a genuine zero result, and only if the visitor opts in. */}
-          {!loadingBackend && <ExternalRoomSuggestions city={activeLocationQuery} />}
+          {/* The filters above narrow the external rooms too (rent, room type, sort); the ones a source cannot
+              answer are listed as not applied. Changing a filter never asks a source for anything new. */}
+          {/* Typing alone does not ask other sources about the place; this does. */}
+          {!loadingBackend &&
+            activeLocationQuery.trim().length >= 3 &&
+            activeLocationQuery.trim().toLowerCase() !== externalCity.trim().toLowerCase() && (
+              <button
+                type="button"
+                onClick={() => setExternalCity(activeLocationQuery.trim())}
+                className="mt-6 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-xs font-bold text-[#0E2F73] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+              >
+                Search other sources for &ldquo;{activeLocationQuery.trim()}&rdquo;
+              </button>
+            )}
+          {!loadingBackend && (
+            <ExternalRoomSuggestions
+              city={externalCity}
+              filters={{
+                price: priceFilter,
+                priceCurrency,
+                rates: rates?.usdPerUnit ?? null,
+                roomType: roomTypeFilter,
+                furnished: furnishedFilter,
+                availability: availabilityFilter,
+                stayMonths,
+                bathrooms: selectedBathrooms,
+                amenities: selectedAmenities,
+                accessibility: selectedAccessibility,
+                sortBy,
+              }}
+            />
+          )}
         </section>
       ) : (
         /* 2-Column Grid of Horizontal Room Cards Matching Figma Exactly */

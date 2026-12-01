@@ -1,0 +1,577 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, Mail, Printer, RefreshCw } from "lucide-react";
+import { CARD_ACTION_CLASS, ExternalRoomCard } from "@/components/user/ExternalRoomCard";
+import {
+  listInterests,
+  lookUpInterestOwner,
+  markUnreachable,
+  ownerStatusText,
+  prepareOwnerLetter,
+  previewInterestInvitation,
+  previewOwnerLetter,
+  previewUnreachable,
+  sendInterestInvitation,
+  type InterestEntry,
+  type InterestStage,
+  type InvitationPreview,
+  type OwnerLetter,
+  type OwnerLookupInfo,
+  type UnreachablePreview,
+} from "@/lib/external-rooms-admin";
+
+function Field({ label, value }: { label: string; value: string | null | undefined }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
+      <dd className="truncate text-xs text-slate-700 dark:text-slate-200" title={value ?? undefined}>
+        {value || <span className="text-slate-400">Not stored</span>}
+      </dd>
+    </div>
+  );
+}
+const NO_LOOKUP: OwnerLookupInfo = { enabled: false, used: 0, cap: 0 };
+
+const STAGE_TEXT: Record<InterestStage, string> = {
+  WAITING_SIGNUP: "Left details, not signed up yet",
+  SIGNED_UP: "Signed up, has not sent a request yet",
+  REQUESTED: "Asked Zoiko Rooms to contact the provider",
+};
+
+const STAGE_CLASS: Record<InterestStage, string> = {
+  WAITING_SIGNUP: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  SIGNED_UP: "bg-[#EEF3FF] text-[#1D3F8F] dark:bg-blue-950/40 dark:text-blue-300",
+  REQUESTED: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+};
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+
+/** Opens the letter in its own window, laid out for a printer, and starts printing. Returns false if the browser
+ *  blocked the window. */
+export function printLetter(letter: OwnerLetter, today = new Date()): boolean {
+  const w = window.open("", "_blank", "width=820,height=1000");
+  if (!w) return false;
+  const date = today.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Letter to ${esc(letter.addressee[0] ?? "owner")}</title>
+<style>body{font:14px/1.55 Georgia,serif;color:#111;margin:48px 64px;max-width:640px}p{margin:0 0 12px}.addr p{margin:0}
+h1{font:bold 18px Arial,sans-serif;color:#0E2F73;margin:24px 0 12px}.link{word-break:break-all;font-family:monospace;font-size:12px}
+.foot{margin-top:28px;font-size:12px;color:#444}</style></head><body>
+<div class="addr">${letter.addressee.map((l) => `<p>${esc(l)}</p>`).join("")}</div><p style="margin-top:20px">${esc(date)}</p>
+<p>${esc(letter.salutation)}</p><h1>${esc(letter.heading)}</h1>
+${letter.bodyLines.map((l) => `<p>${esc(l)}</p>`).join("")}
+<p>${esc(letter.linkLabel)}</p><p class="link">${esc(letter.linkUrl)}</p>
+<p class="foot">${esc(letter.sender)} · ${esc(letter.templateVersion)}</p></body></html>`);
+  w.document.close();
+  w.focus();
+  w.print();
+  return true;
+}
+
+function OwnerBlock({ entry, info, status, looking, onLookup }: {
+  entry: InterestEntry; info: OwnerLookupInfo; status: string; looking: boolean; onLookup: () => void;
+}) {
+  const o = entry.owner.owner;
+  return (
+    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60" aria-label="Owner">
+      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Owner (admin only)</p>
+      {looking && (
+        <p role="status" className="mt-1 flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Looking up the owner...
+        </p>
+      )}
+      {o ? (
+        <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2" aria-label="Owner details">
+          <Field label="Owner" value={o.names.length ? o.names.join(", ") : null} />
+          <Field label="Owner type" value={o.ownerType} />
+          <Field label="Owner mailing address" value={o.mailingAddress} />
+          <Field label="Owner occupied" value={o.ownerOccupied == null ? null : o.ownerOccupied ? "Yes" : "No"} />
+        </dl>
+      ) : (
+        !looking && (
+          <p className="mt-1 text-xs text-slate-500">
+            {status || (entry.owner.checked ? "No owner on record for this address." : "The owner has not been looked up yet.")}
+          </p>
+        )
+      )}
+      {!entry.owner.checked && !o && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={onLookup}
+            disabled={looking || !info.enabled || !entry.room.exactAddress}
+            title={info.enabled ? "Uses one RentCast request" : "Owner lookup is switched off"}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0E2F73] px-4 py-2 text-xs font-bold text-white hover:bg-[#0B2560] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {looking && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            Look up owner (uses 1 request)
+          </button>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {!info.enabled
+              ? "Owner lookup is switched off (RENTCAST_OWNER_LOOKUP_ENABLED), so nothing can be requested."
+              : !entry.room.exactAddress
+                ? "This room has no street address to look up."
+                : `This month: ${info.used} of ${info.cap || "no limit"}. A found owner, or "no owner on record", is saved so it is never requested twice.`}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+function EmailInvite({ entry, onChanged }: { entry: InterestEntry; onChanged: () => void }) {
+  const [preview, setPreview] = useState<InvitationPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const to = entry.emailInvite.to;
+
+  async function review() {
+    setBusy(true);
+    setError("");
+    try {
+      setPreview(await previewInterestInvitation(entry.key));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function send() {
+    setBusy(true);
+    setError("");
+    try {
+      await sendInterestInvitation(entry.key);
+      setNote(`Invitation emailed to ${preview?.to ?? to}.`);
+      setPreview(null);
+      onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Email invitation">
+      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Invite by email</p>
+      {to ? (
+        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+          Goes to the listing contact the source gave: <strong>{to}</strong>.
+        </p>
+      ) : (
+        <p className="mt-1 text-xs text-slate-500">The source gave no email for this room, so nothing can be emailed.</p>
+      )}
+      {!entry.emailInvite.canSend && entry.emailInvite.blockedReasons.length > 0 && (
+        <p className="mt-1 text-xs text-slate-500" aria-label="Why an email cannot be sent">
+          Cannot send: {entry.emailInvite.blockedReasons.join("; ")}.
+        </p>
+      )}
+      {note && (
+        <p role="status" className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+          {note}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
+      {preview ? (
+        <div className="mt-2 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+          <p className="text-sm font-bold text-slate-900 dark:text-white">{preview.subject}</p>
+          <p className="mt-1 text-sm font-semibold text-[#0E2F73] dark:text-blue-300">{preview.heading}</p>
+          {preview.bodyLines.map((line, i) => (
+            <p key={i} className="mt-1.5 text-xs text-slate-700 dark:text-slate-300">
+              {line}
+            </p>
+          ))}
+          <div className="mt-3 flex gap-2">
+            <button type="button" onClick={send} disabled={busy || !preview.canSend} className={CARD_ACTION_CLASS}>
+              {busy ? "Sending..." : "Confirm and send email invitation"}
+            </button>
+            <button type="button" onClick={() => setPreview(null)} disabled={busy} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={review}
+          disabled={busy || !entry.emailInvite.canSend}
+          className={`${CARD_ACTION_CLASS} mt-2 inline-flex items-center gap-1.5`}
+        >
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+          Review &amp; send email invitation
+        </button>
+      )}
+    </div>
+  );
+}
+
+function LetterInvite({ entry, onChanged }: { entry: InterestEntry; onChanged: () => void }) {
+  const [preview, setPreview] = useState<OwnerLetter | null>(null);
+  const [prepared, setPrepared] = useState<OwnerLetter | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [blocked, setBlocked] = useState("");
+
+  async function review() {
+    setBusy(true);
+    setError("");
+    try {
+      const p = await previewOwnerLetter(entry.key);
+      setPreview(p.letter);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function prepare() {
+    setBusy(true);
+    setError("");
+    try {
+      const done = await prepareOwnerLetter(entry.key);
+      setPrepared(done.letter);
+      setPreview(null);
+      onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function print(letter: OwnerLetter) {
+    setBlocked(printLetter(letter) ? "" : "Your browser blocked the print window. Allow pop-ups for this site and try again.");
+  }
+
+  const shown = prepared ?? preview;
+  return (
+    <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Letter to the owner">
+      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Invite the owner by letter</p>
+      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+        RentCast gives the owner&apos;s name and mailing address but no email or phone, so the owner is reached by a posted
+        letter. Staff print it and post it. It carries the owner&apos;s own link, and an opt-out that is honoured.
+      </p>
+      {!entry.letter.canPrepare && !prepared && entry.letter.blockedReasons.length > 0 && (
+        <p className="mt-1 text-xs text-slate-500" aria-label="Why a letter cannot be prepared">
+          Cannot prepare a letter: {entry.letter.blockedReasons.join("; ")}.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
+      {blocked && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {blocked}
+        </p>
+      )}
+      {shown && (
+        <div className="mt-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-800/60 dark:text-slate-300" aria-label="Letter">
+          <div>{shown.addressee.map((l, i) => <p key={i}>{l}</p>)}</div>
+          <p className="mt-2">{shown.salutation}</p>
+          <p className="mt-1 text-sm font-semibold text-[#0E2F73] dark:text-blue-300">{shown.heading}</p>
+          {shown.bodyLines.map((line, i) => (
+            <p key={i} className="mt-1.5">
+              {line}
+            </p>
+          ))}
+          <p className="mt-1.5 break-all font-mono text-[11px]">
+            {shown.linkLabel} {shown.linkUrl}
+          </p>
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {prepared ? (
+          <>
+            <p role="status" className="w-full text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              Letter prepared and recorded. Print it now: it will not be prepared again.
+            </p>
+            <button type="button" onClick={() => print(prepared)} className={`${CARD_ACTION_CLASS} inline-flex items-center gap-1.5`}>
+              <Printer className="h-3.5 w-3.5" /> Print letter
+            </button>
+          </>
+        ) : preview ? (
+          <>
+            <button type="button" onClick={prepare} disabled={busy} className={CARD_ACTION_CLASS}>
+              {busy ? "Preparing..." : "Confirm and prepare letter"}
+            </button>
+            <button type="button" onClick={() => setPreview(null)} disabled={busy} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={review} disabled={busy || !entry.letter.canPrepare} className={`${CARD_ACTION_CLASS} inline-flex items-center gap-1.5`}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
+            Review letter
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** When nobody can be reached about the room (no agent email, no owner to write to), the customer should not be left
+ *  waiting: tell them, with ways forward. The admin reads the message first. */
+function UnreachableBlock({ entry, onChanged }: { entry: InterestEntry; onChanged: () => void }) {
+  const [preview, setPreview] = useState<UnreachablePreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+
+  async function review() {
+    setBusy(true);
+    setError("");
+    try {
+      setPreview(await previewUnreachable(entry.key));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function send() {
+    setBusy(true);
+    setError("");
+    try {
+      const done = await markUnreachable(entry.key);
+      setNote(`Marked as cannot be reached. ${done.to ?? "The customer"} was told.`);
+      setPreview(null);
+      onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (entry.outcome) {
+    return (
+      <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Cannot be reached">
+        <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+          Marked as cannot be reached. The customer was told on {entry.outcome.notifiedAt?.slice(0, 10) ?? entry.outcome.decidedAt.slice(0, 10)}.
+        </p>
+      </div>
+    );
+  }
+  const blocked = entry.unreachableBlockedReasons;
+  return (
+    <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Cannot be reached">
+      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">If nobody can be reached about this room</p>
+      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+        Don&apos;t leave the customer waiting. Tell them we couldn&apos;t reach the advertiser, that nothing about them was
+        shared, and where to find other rooms. Nothing is sent to anyone else.
+      </p>
+      {blocked.length > 0 && (
+        <p className="mt-1 text-xs text-slate-500" aria-label="Why this cannot be marked">
+          Cannot mark it now: {blocked.join("; ")}.
+        </p>
+      )}
+      {note && (
+        <p role="status" className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+          {note}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
+      {preview ? (
+        <div className="mt-2 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+          <p className="text-[11px] font-bold text-slate-500">To {preview.to ?? "no email"}</p>
+          <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white">{preview.subject}</p>
+          <p className="mt-1 text-sm font-semibold text-[#0E2F73] dark:text-blue-300">{preview.heading}</p>
+          {preview.bodyLines.map((line, i) => (
+            <p key={i} className="mt-1.5 text-xs text-slate-700 dark:text-slate-300">
+              {line}
+            </p>
+          ))}
+          <p className="mt-2 inline-block rounded-lg bg-[#0E2F73] px-3 py-1.5 text-xs font-bold text-white">{preview.ctaLabel}</p>
+          <div className="mt-3 flex gap-2">
+            <button type="button" onClick={send} disabled={busy || !preview.canSend} className={CARD_ACTION_CLASS}>
+              {busy ? "Sending..." : "Confirm: cannot be reached, tell the customer"}
+            </button>
+            <button type="button" onClick={() => setPreview(null)} disabled={busy} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" onClick={review} disabled={busy || blocked.length > 0} className={`${CARD_ACTION_CLASS} mt-2 inline-flex items-center gap-1.5`}>
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+          Review message to the customer
+        </button>
+      )}
+    </div>
+  );
+}
+/** The opened entry: what we hold about the room (free to read), the owner (looked up only when the admin clicks the
+ *  button: one request), and the two ways to invite the owner. */
+function OpenedEntry({ entry, info, onInfo, onChanged }: {
+  entry: InterestEntry; info: OwnerLookupInfo; onInfo: (i: OwnerLookupInfo) => void; onChanged: () => void;
+}) {
+  const [looking, setLooking] = useState(false);
+  const [status, setStatus] = useState("");
+
+  async function lookUp() {
+    setLooking(true);
+    setStatus("");
+    try {
+      const r = await lookUpInterestOwner(entry.key);
+      setStatus(`${ownerStatusText(r.status, r.reasons)} ${r.requestMade ? "One request was made." : "No request was made."}`);
+      onInfo(r.info);
+      onChanged(); // the invitation options below depend on what was found
+    } catch (err) {
+      setStatus((err as Error).message);
+    } finally {
+      setLooking(false);
+    }
+  }
+
+  const room = entry.room;
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60">
+        <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">The room ({room.sourceId}) · admin only</p>
+        <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+          <Field label="Exact address" value={room.exactAddress} />
+          <Field label="Provider" value={room.providerName} />
+          <Field label="Provider contact" value={room.providerContact} />
+          <Field label="Source link" value={room.sourceUrl} />
+        </dl>
+      </div>
+      <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
+      <EmailInvite entry={entry} onChanged={onChanged} />
+      <LetterInvite entry={entry} onChanged={onChanged} />
+      <UnreachableBlock entry={entry} onChanged={onChanged} />
+    </div>
+  );
+}
+function InterestRow({ entry, info, onInfo, onChanged }: {
+  entry: InterestEntry; info: OwnerLookupInfo; onInfo: (i: OwnerLookupInfo) => void; onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const c = entry.customer;
+  const sent = entry.invitation && entry.invitation.status !== "FAILED";
+  return (
+    <li>
+      <ExternalRoomCard
+        card={entry.room}
+        action={
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={CARD_ACTION_CLASS}>
+            {open ? "Close request" : "Open request"}
+          </button>
+        }
+        details={
+          <>
+            <div className="mt-3 rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Customer">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Customer</p>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${STAGE_CLASS[entry.stage]}`}>{STAGE_TEXT[entry.stage]}</span>
+              </div>
+              <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-3">
+                <Field label="Name" value={c.name} />
+                <Field label="Email" value={c.email} />
+                <Field label="Phone" value={c.phone} />
+              </dl>
+              {entry.consent.message && <p className="mt-2 text-xs italic text-slate-600 dark:text-slate-300">&ldquo;{entry.consent.message}&rdquo;</p>}
+              {entry.consent.fields.length > 0 && (
+                <p className="mt-1 text-[11px] text-slate-500">Agreed to share with the provider: {entry.consent.fields.join(", ")}.</p>
+              )}
+              <p className="mt-1 text-[11px] text-slate-500">{entry.createdAt.slice(0, 16).replace("T", " ")} UTC</p>
+            </div>
+            {entry.outcome && (
+              <p className="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Cannot be reached. The customer was told {(entry.outcome.notifiedAt ?? entry.outcome.decidedAt).slice(0, 10)}.
+              </p>
+            )}
+            {sent && (
+              <p className="mt-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                {entry.invitation!.status === "LETTER" ? "Owner letter prepared" : entry.invitation!.status === "OPTED_OUT" ? "Owner opted out" : "Invitation emailed"}{" "}
+                {entry.invitation!.sentAt.slice(0, 10)}
+              </p>
+            )}
+            {open && <OpenedEntry entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} />}
+          </>
+        }
+      />
+    </li>
+  );
+}
+
+/** Admin: customers who showed interest in an external room. Each entry shows the customer and the room; opening it
+ *  looks up the owner (admin only) and offers the invitation to the owner, by email to a contact the source gave or
+ *  by a posted letter. */
+export function ExternalInterestsManager() {
+  const [entries, setEntries] = useState<InterestEntry[] | null>(null);
+  const [info, setInfo] = useState<OwnerLookupInfo>(NO_LOOKUP);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const listed = await listInterests();
+      setEntries(listed.interests);
+      setInfo(listed.ownerLookup);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <section className="space-y-4" aria-label="Interested customers">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            {entries ? `${entries.length} interested customer${entries.length === 1 ? "" : "s"}` : "Loading..."}
+          </p>
+          <p className="text-[11px] text-slate-500" aria-label="Owner lookup allowance">
+            {info.enabled
+              ? `Opening a request is free. Looking up an owner uses 1 RentCast request. This month: ${info.used} of ${info.cap || "no limit"}.`
+              : "Owner lookup is switched off, so opening a request will not look the owner up."}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={load}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-[#0E2F73] disabled:opacity-50 dark:border-slate-700 dark:text-blue-300"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
+      {entries && entries.length === 0 && !error && (
+        <p className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700">
+          No customer has shown interest in an external room yet. They appear here when a visitor clicks Ask Zoiko Rooms to
+          contact the provider on a room from another source.
+        </p>
+      )}
+      <ul className="space-y-4">
+        {entries?.map((e) => (
+          <InterestRow key={e.key} entry={e} info={info} onInfo={setInfo} onChanged={load} />
+        ))}
+      </ul>
+    </section>
+  );
+}

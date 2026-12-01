@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BedDouble, Building2, Eye, EyeOff, Lock, Mail, ShieldCheck, Sparkles, User } from "lucide-react";
@@ -11,6 +11,7 @@ import { PhoneInputWithCountry } from "@/components/ui/PhoneInputWithCountry";
 import { splitPhoneNumber, validatePhoneWithCountry } from "@/lib/phone-validation";
 import { userLogin, userRegister } from "@/lib/user-auth";
 import { ApiError } from "@/lib/api-client";
+import { safeNextPath } from "@/lib/safe-next";
 
 const floaters = [
   { icon: BedDouble, className: "left-[8%] top-[18%]", delay: "0s", size: "h-10 w-10" },
@@ -28,6 +29,16 @@ export default function UserRegisterPage() {
   const [phoneError, setPhoneError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+
+  // A visitor who left their email and phone to contact an external provider arrives with them filled in.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const prefillEmail = params.get("email");
+    const prefillPhone = params.get("phone");
+    if (prefillEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(prefillEmail)) setEmail(prefillEmail.slice(0, 254));
+    if (prefillPhone && /^\+?[\d\s()-]{7,20}$/.test(prefillPhone)) setPhone(prefillPhone.startsWith("+") ? prefillPhone : phone);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -58,7 +69,8 @@ export default function UserRegisterPage() {
       // A user account is usable immediately -- unlike admins, it needs no approval,
       // so sign straight in and drop the user on their dashboard.
       await userLogin(email.trim(), password);
-      router.push("/account");
+      // Back to the visitor's own search when they came from one (same-site paths only), else their dashboard.
+      router.push(safeNextPath(new URLSearchParams(window.location.search).get("next")));
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");

@@ -77,6 +77,32 @@ def test_website_search_returns_one_handle_per_card_without_private_data(client,
     assert not {"provider_contact", "source_url", "exact_address", "source_id"} & set(card)
 
 
+def test_each_card_has_a_stable_opaque_ref_so_the_same_room_is_found_again_after_sign_in(client, db_session, external_activated):
+    """A visitor who clicked a room, signed in and searched again gets fresh handles; the ref is how the page
+    recognises the SAME room. It must not change between searches and must reveal nothing."""
+    _flags(db_session, **{"external.public_search_fallback": True})
+    registry._cache = dict(DEMO_RULE)
+    first = client.post(URL, json={"city": "Leeds", "country": "UK"}).json()
+    second = client.post(URL, json={"city": "Leeds", "country": "UK"}).json()
+    assert len(first["external_refs"]) == len(first["external_matches"]) >= 1
+    assert all(len(r) == 16 and r.isalnum() for r in first["external_refs"]), first["external_refs"]
+    assert first["external_refs"] == second["external_refs"]  # stable across searches
+    assert first["external_handles"] != second["external_handles"]  # handles are fresh each time
+    assert len(set(first["external_refs"])) == len(first["external_refs"])  # one per room
+
+
+def test_card_ref_is_keyed_and_reveals_nothing(monkeypatch):
+    from app.api.routes.public_room_search import card_ref
+    from app.core.config import settings
+
+    cand = _cand()
+    ref = card_ref(cand)
+    assert ref and "demo" not in ref and "x-1" not in ref and cand.dedupe_hash[:16] != ref
+    assert card_ref(_cand()) == ref and card_ref(None) == "" and card_ref(object()) == ""
+    monkeypatch.setattr(settings, "jwt_secret", "another-secret-" * 4)
+    assert card_ref(cand) != ref  # server-only key: not computable from the listing alone
+
+
 def test_claim_creates_owned_opportunity_without_contacting_anyone(client, db_session):
     user = _make_user(db_session, email="claimer@example.test")
     before = db_session.query(ExternalOpportunity).count()

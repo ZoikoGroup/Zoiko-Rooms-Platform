@@ -158,7 +158,7 @@ def test_full_flow_discloses_only_permitted_fields_once(client, world, outbox):
     _ready_case(client, world)
     res = _grant(client, world)
     assert res.status_code == 201 and res.json()["case_state"] == "INTRODUCTION_AUTHORIZED"
-    rel = client.post(f"{BASE}/cases/{world[2].id}/release", cookies=auth_user_cookie(world[1]),
+    rel = client.post(f"{BASE}/cases/{world[2].id}/release", headers={"Idempotency-Key": "idem-key-0001"}, cookies=auth_user_cookie(world[1]),
                       json={"permission_id": res.json()["permission_id"], "agreement_id": world[3].id,
                             "fields": ["name"]})
     assert rel.status_code == 200, rel.text
@@ -176,7 +176,7 @@ def test_full_flow_discloses_only_permitted_fields_once(client, world, outbox):
 def test_redeem_wrong_provider_denied(client, world, outbox):
     _ready_case(client, world)
     pid = _grant(client, world).json()["permission_id"]
-    client.post(f"{BASE}/cases/{world[2].id}/release", cookies=auth_user_cookie(world[1]),
+    client.post(f"{BASE}/cases/{world[2].id}/release", headers={"Idempotency-Key": "idem-key-0002"}, cookies=auth_user_cookie(world[1]),
                 json={"permission_id": pid, "agreement_id": world[3].id, "fields": ["name"]})
     token = _token(outbox)
     assert client.post(REDEEM, json={"token": token, "provider_ref": "prov-2"}).status_code == 403
@@ -187,7 +187,7 @@ def test_revoke_before_release_blocks_disclosure(client, world):  # T29
     pid = _grant(client, world).json()["permission_id"]
     cookies = auth_user_cookie(world[1])
     assert client.post(f"{BASE}/cases/{world[2].id}/permissions/{pid}/revoke", cookies=cookies).status_code == 200
-    rel = client.post(f"{BASE}/cases/{world[2].id}/release", cookies=cookies,
+    rel = client.post(f"{BASE}/cases/{world[2].id}/release", headers={"Idempotency-Key": "idem-key-0003"}, cookies=cookies,
                       json={"permission_id": pid, "agreement_id": world[3].id, "fields": ["name"]})
     assert rel.status_code == 403
     assert "Your information remains private" in rel.json()["detail"]["message"]
@@ -217,7 +217,7 @@ def test_release_blocked_when_market_not_approved(client, world, db_session):  #
     pid = _grant(client, world).json()["permission_id"]
     db_session.query(ExternalMarketLegalPack).update({"direct_contact_release_enabled": False})
     db_session.flush()
-    rel = client.post(f"{BASE}/cases/{world[2].id}/release", cookies=auth_user_cookie(world[1]),
+    rel = client.post(f"{BASE}/cases/{world[2].id}/release", headers={"Idempotency-Key": "idem-key-0004"}, cookies=auth_user_cookie(world[1]),
                       json={"permission_id": pid, "agreement_id": world[3].id, "fields": ["name"]})
     assert rel.status_code == 403 and "MARKET_NOT_APPROVED" in rel.json()["detail"]["reasons"]
 
@@ -233,7 +233,7 @@ def test_release_requires_login(client, world):
 def test_delivery_email_has_link_but_no_renter_data(client, world, outbox):
     _ready_case(client, world)
     pid = _grant(client, world).json()["permission_id"]
-    client.post(f"{BASE}/cases/{world[2].id}/release", cookies=auth_user_cookie(world[1]),
+    client.post(f"{BASE}/cases/{world[2].id}/release", headers={"Idempotency-Key": "idem-key-0005"}, cookies=auth_user_cookie(world[1]),
                 json={"permission_id": pid, "agreement_id": world[3].id, "fields": ["name", "email"]})
     mail = outbox[-1]
     assert "/provider/introduction?token=" in mail["cta_url"] and "ref=prov-1" in mail["cta_url"]
@@ -247,7 +247,7 @@ def test_undeliverable_provider_means_nothing_is_released(client, world, outbox)
     world[0].get(ExternalOpportunity, world[2].opportunity_id).provider_contact_encrypted = encrypt_optional("no-email-here")
     world[0].flush()
     pid = _grant(client, world).json()["permission_id"]
-    rel = client.post(f"{BASE}/cases/{world[2].id}/release", cookies=auth_user_cookie(world[1]),
+    rel = client.post(f"{BASE}/cases/{world[2].id}/release", headers={"Idempotency-Key": "idem-key-0006"}, cookies=auth_user_cookie(world[1]),
                       json={"permission_id": pid, "agreement_id": world[3].id, "fields": ["name"]})
     assert rel.status_code == 409 and "approved channel" in rel.json()["detail"]
     assert "token" not in rel.text and outbox == []
