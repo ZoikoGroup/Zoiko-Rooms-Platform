@@ -129,6 +129,10 @@ def _create(
         )
         return None
     if recipient_type == "user":
+        # Phone alert for the mobile app, sent only once the caller's transaction commits.
+        from app.services import push
+
+        push.queue_for_notification(db, notification)
         _mirror_to_super_admins(db, notification)
     return notification
 
@@ -395,6 +399,7 @@ def get_or_create_preference_for_admin(db: Session, admin_id: int) -> Notificati
 def update_preference(
     db: Session, pref: NotificationPreference, *,
     opted_out_categories: list[str], quiet_hours_enabled: bool, quiet_hours_start_minute: int, quiet_hours_end_minute: int,
+    time_zone: str | None = None, set_time_zone: bool = False,
 ) -> NotificationPreference:
     """Section 11 gap: NOTIFICATION_OPTABLE_CATEGORIES is the whitelist --
     DISPUTES_AND_SAFETY (or any future non-optable category) is silently
@@ -407,6 +412,8 @@ def update_preference(
     pref.quiet_hours_enabled = quiet_hours_enabled
     pref.quiet_hours_start_minute = max(0, min(1439, quiet_hours_start_minute))
     pref.quiet_hours_end_minute = max(0, min(1439, quiet_hours_end_minute))
+    if set_time_zone:
+        pref.time_zone = time_zone
     db.commit()
     db.refresh(pref)
     return pref

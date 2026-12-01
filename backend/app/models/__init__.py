@@ -288,3 +288,5 @@ from app.models.authority_verification import (  # noqa: E402,F401
 from app.models.sublet_payment import SubletPaymentArrangement  # noqa: E402,F401
 from app.models.stored_file import StoredFile  # noqa: E402,F401
 from app.models.host_sublet_policy import HostSubletPolicy  # noqa: E402,F401
+from app.models.push_device import PushDevice  # noqa: E402,F401
+from app.models.saved_listing import SavedListing  # noqa: E402,F401

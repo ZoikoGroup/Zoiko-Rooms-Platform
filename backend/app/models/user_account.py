@@ -40,6 +40,10 @@ class UserAccount(Base):
     # their legal retention periods, not deleted.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closure_reason: Mapped[str] = mapped_column(String(500), default="")
+    # Self-service deletion (crud/user_settings.delete_account): personal data is
+    # erased and the account can never sign in again; records the law requires
+    # are kept without the person's contact details.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 

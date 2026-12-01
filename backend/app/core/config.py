@@ -272,6 +272,11 @@ class Settings(BaseSettings):
     # safe for every environment that hasn't explicitly opted in. Set to "smtp" in
     # production to actually send mail; see app/core/mailer.py.
     email_provider: str = "file"
+    # Phone push alerts for the mobile app (services/push.py). "off" (default) sends
+    # nothing; "expo" sends through Expo's push service. EXPO_PUSH_ACCESS_TOKEN is
+    # optional (only if "enhanced push security" is on for the Expo project) and secret.
+    push_provider: str = "off"
+    expo_push_access_token: str = ""
     email_from: str = "Zoiko Rooms <no-reply@zoikorooms.com>"
     smtp_host: str = ""
     smtp_port: int = 587
