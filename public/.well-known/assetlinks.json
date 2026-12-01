@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.zoikogroup.rooms",
+      "sha256_cert_fingerprints": [
+        "A1:F0:93:DF:8B:8F:B4:8E:C6:0E:C8:63:EA:3B:08:31:AA:3B:D8:13:F3:66:78:F2:9A:A3:6C:D7:17:DC:59:E2"
+      ]
+    }
+  }
+]
