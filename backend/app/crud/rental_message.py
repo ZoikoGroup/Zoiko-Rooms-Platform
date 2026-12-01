@@ -181,6 +181,9 @@ def send_message(
     text = body.strip()
     if not text:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Message can't be empty")
+    from app.crud.message_blocks import ensure_can_message
+
+    ensure_can_message(db, application, guest, sender_role)
     conversation = _conversation_for(db, application, guest)
     if conversation is None:
         conversation = RentalConversation(application_id=application.id, guest_id=guest.id)

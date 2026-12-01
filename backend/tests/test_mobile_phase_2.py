@@ -214,3 +214,41 @@ class TestAccountDeletion:
         # Cannot sign in; the old email is free to register again.
         assert client.post("/api/users/login", json={"email": "leaver@test.com", "password": "password123"}).status_code in (400, 401)
         assert client.get("/api/users/me", cookies=auth_user_cookie(gone)).status_code == 401
+
+
+class TestMessageBlocking:
+    def test_host_blocks_a_renter_then_unblocks(self, client, db_session: Session):
+        from tests.test_host_offer_agreement_decisions import _submit_and_approve_application
+        from tests.test_self_listing_restriction import _make_verified_renter
+
+        host, listing_id = _make_host_and_listing(db_session, email="block-host@test.com")
+        renter = _make_verified_renter(db_session, email="block-renter@test.com")
+        app_id = _submit_and_approve_application(client, host, renter, listing_id)
+        rc, hc = auth_user_cookie(renter), auth_user_cookie(host)
+        rmsg = f"/api/users/rentals/applications/{app_id}/messages"
+        hmsg = f"/api/users/hosting/applications/{app_id}/messages"
+
+        assert client.post(rmsg, json={"body": "hello"}, cookies=rc).status_code == 201
+        r = client.put(f"/api/users/hosting/applications/{app_id}/block", cookies=hc)
+        assert r.status_code == 200 and r.json() == {"blockedByMe": True, "blockedByThem": False}
+        assert client.get(f"/api/users/rentals/applications/{app_id}/block", cookies=rc).json() == {"blockedByMe": False, "blockedByThem": True}
+
+        blocked = client.post(rmsg, json={"body": "are you there?"}, cookies=rc)
+        assert blocked.status_code == 403 and blocked.json()["detail"]["code"] == "BLOCKED"
+        assert client.post(hmsg, json={"body": "x"}, cookies=hc).json()["detail"]["code"] == "BLOCKED_BY_YOU"
+        # Earlier messages stay readable (and reportable).
+        assert len(client.get(hmsg, cookies=hc).json()) == 1
+
+        assert client.delete(f"/api/users/hosting/applications/{app_id}/block", cookies=hc).json()["blockedByMe"] is False
+        assert client.post(rmsg, json={"body": "thanks"}, cookies=rc).status_code == 201
+
+    def test_a_stranger_cannot_block_or_read_the_status(self, client, db_session: Session):
+        from tests.test_host_offer_agreement_decisions import _submit_and_approve_application
+        from tests.test_self_listing_restriction import _make_verified_renter
+
+        host, listing_id = _make_host_and_listing(db_session, email="block-host2@test.com")
+        renter = _make_verified_renter(db_session, email="block-renter2@test.com")
+        app_id = _submit_and_approve_application(client, host, renter, listing_id)
+        stranger = auth_user_cookie(_make_user(db_session, email="stranger@test.com"))
+        assert client.put(f"/api/users/rentals/applications/{app_id}/block", cookies=stranger).status_code in (403, 404)
+        assert client.put(f"/api/users/hosting/applications/{app_id}/block", cookies=stranger).status_code in (403, 404)
