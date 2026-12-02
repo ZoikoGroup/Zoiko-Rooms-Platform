@@ -595,6 +595,14 @@ class Settings(BaseSettings):
                 problems.append(f"{flag.upper()} must be false -- Zoiko Rooms never moves rental money (ZR-PAY-CFG-001)")
         if self.external_partner_fee_sharing_enabled:
             problems.append("EXTERNAL_PARTNER_FEE_SHARING_ENABLED must be false until Legal, Finance and the Founder approve it (ZR-EXT-DQ-001 SS9.3)")
+        if self.google_oauth_client_id or self.google_oauth_client_secret:
+            # Sign in with Google: Google only sends people back to a registered https address, and the person is sent on
+            # to the site afterwards, so both must be the real public https addresses.
+            if not (self.google_oauth_client_id and self.google_oauth_client_secret):
+                problems.append("GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET must both be set (or both empty)")
+            for name, value in (("PUBLIC_API_URL", self.public_api_url), ("FRONTEND_URL", self.frontend_url)):
+                if not value.startswith("https://") or "localhost" in value:
+                    problems.append(f"{name} must be the public https:// address when Sign in with Google is on")
         if self.stripe_secret_key:
             problems.extend(self._stripe_production_problems())
         else:

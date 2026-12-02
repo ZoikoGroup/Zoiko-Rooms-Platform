@@ -21,10 +21,12 @@ from urllib.parse import urlencode
 
 import httpx
 from jose import JWTError, jwt
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.crud.user import create_user, get_user_by_email
+from app.core.security import hash_password
+from app.crud.user import create_user
 from app.models.user_account import UserAccount
 from app.models.user_social_identity import UserSocialIdentity
 
@@ -126,6 +128,16 @@ def fetch_profile(code: str, *, client: httpx.Client | None = None) -> GooglePro
     return GoogleProfile(subject, email, verified is True or str(verified).lower() == "true", str(data.get("name") or "").strip())
 
 
+def _existing_account(db: Session, email: str) -> UserAccount | None:
+    """The account registered with this email, whatever capitals it was typed in: registration keeps the address as typed
+    and Google always sends it in lower case, so an exact match would miss "Ann.Asker@Gmail.com" and create a second account.
+    When several differ only by case, the verified one (else the oldest) is used."""
+    rows = db.scalars(select(UserAccount).where(func.lower(UserAccount.email) == email.lower()).order_by(UserAccount.id)).all()
+    if not rows:
+        return None
+    return next((r for r in rows if r.email_verified), rows[0])
+
+
 def sign_in(db: Session, profile: GoogleProfile) -> UserAccount:
     """The account for this Google person: the one already linked, else an existing account with the same VERIFIED
     email (linked now), else a new account. A refused sign-in raises OAuthError and changes nothing."""
@@ -138,16 +150,23 @@ def sign_in(db: Session, profile: GoogleProfile) -> UserAccount:
     else:
         if not profile.email_verified:
             raise OAuthError("email_not_verified")  # never link or create from an email Google has not verified
-        user = get_user_by_email(db, profile.email)
+        user = _existing_account(db, profile.email)
+        if user is not None and not user.email_verified:
+            # Anyone can register an address they do not own, with a password only they know. The real owner now proves
+            # the address through Google, so that earlier password (and any session made with it) must stop working.
+            user.hashed_password = hash_password(secrets.token_urlsafe(32) + "aA1!")
+            user.password_changed_at = user.sessions_revoked_at = now
+            user.has_password = False
         if user is None:
             # A new account. It has no usable password (a random one nobody knows); the person signs in with Google,
             # or sets a password later through "Forgot password". The phone number is collected later in the product.
             user = create_user(db, profile.email, secrets.token_urlsafe(32) + "aA1!", profile.name or profile.email.split("@")[0], "")
+            user.has_password = False
         identity = UserSocialIdentity(user_id=user.id, provider=PROVIDER, subject=profile.subject, email_at_link=profile.email)
         db.add(identity)
     if not user.is_active:
         raise OAuthError("account_deactivated")
-    if profile.email_verified and not user.email_verified and user.email == profile.email:
+    if profile.email_verified and not user.email_verified and user.email.lower() == profile.email:
         user.email_verified = True  # Google has verified this mailbox
     identity.last_login_at = now
     db.commit()

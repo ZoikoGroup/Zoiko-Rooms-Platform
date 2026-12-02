@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import USER_COOKIE_NAME, get_current_user
 from app.core.config import settings
 from app.core.mailer import send_password_reset_email, send_signup_email_confirmation_email, send_welcome_email
+from app.core.no_password import require_password
 from app.core.rate_limit import login_limiter
 from app.core.security import create_access_token, verify_password
 from app.crud import notification as notif_crud
@@ -94,6 +95,12 @@ def login_user(payload: UserLoginRequest, response: Response, db: Session = Depe
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many login attempts. Please wait a moment and try again.")
     user = authenticate_user(db, payload.email, payload.password)
     if not user:
+        existing = get_user_by_email(db, payload.email)
+        if existing is not None and existing.has_password is False:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "This account uses Google sign-in. Choose \"Continue with Google\", or use \"Forgot password\" to set a password.",
+            )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated")
@@ -115,6 +122,7 @@ def step_up(
     releases a disclosure; the same attempt limit as signing in applies."""
     if not login_limiter.allow(f"step-up:{user.email.lower()}"):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Please wait a moment and try again.")
+    require_password(user, http_status=status.HTTP_400_BAD_REQUEST)
     if authenticate_user(db, user.email, payload.password) is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That password is not correct")
     _set_user_cookie(response, user.email)
@@ -154,6 +162,7 @@ def change_user_password(
 ):
     """Change user password. Signs out every other session; this one gets a
     fresh cookie."""
+    require_password(user)
     if not verify_password(payload.current_password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
     if len(payload.new_password) < 8:

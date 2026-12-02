@@ -72,6 +72,13 @@ services:
         value: https://app.zoikorooms.com/account/host/payments
       - key: STRIPE_CONNECT_RETURN_URL
         value: https://app.zoikorooms.com/account/host/payments
+      # Sign in with Google (OAuth "Web application" client). Register this redirect URI with Google:
+      #   <PUBLIC_API_URL>/api/users/oauth/google/callback
+      # Both empty = the "Continue with Google" button reports that sign-in is not set up.
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
       - key: LLM_PROVIDER
         value: groq
       - key: GROQ_API_KEY

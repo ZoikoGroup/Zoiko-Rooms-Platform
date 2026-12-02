@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core import file_store
 from app.core.config import settings
+from app.core.no_password import require_password
 from app.core.security import verify_password
 from app.crud.guest import get_guest_for_user
 from app.crud.user import get_user_by_email
@@ -154,6 +155,7 @@ def request_email_change(db: Session, user: UserAccount, new_email: str, current
     confirmation link (only its hash is stored). Earlier pending requests are
     superseded."""
     new_email = new_email.strip().lower()
+    require_password(user)
     if not verify_password(current_password, user.hashed_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
     if "@" not in new_email or len(new_email) > 255:
@@ -299,6 +301,7 @@ def closure_blockers(db: Session, user: UserAccount) -> list[dict]:
 
 
 def close_account(db: Session, user: UserAccount, password: str, reason: str) -> None:
+    require_password(user)
     if not verify_password(password, user.hashed_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password is incorrect")
     blockers = closure_blockers(db, user)

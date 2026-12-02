@@ -204,3 +204,152 @@ def test_an_incomplete_profile_is_refused(client, monkeypatch):
 def test_the_state_cookie_is_removed_after_use(client, monkeypatch):
     res, _ = _sign_in(client, monkeypatch, {"sub": "g-10", "email": "hal@gmail.com", "email_verified": True, "name": "Hal"})
     assert any(g.STATE_COOKIE in c and "max-age=0" in c.lower() for c in res.headers.get_list("set-cookie"))
+
+
+# -- someone who registered with an email and password, then signs in with Google ------------------------------
+
+def test_an_account_registered_with_capitals_is_found_and_not_duplicated(client, db_session, monkeypatch):
+    db_session.add(UserAccount(email="Ann.Asker@Gmail.com", hashed_password=hash_password("Password123!"), full_name="Ann", phone="+1 2125551234"))
+    db_session.flush()
+    res, _ = _sign_in(client, monkeypatch, {"sub": "g-11", "email": "ann.asker@gmail.com", "email_verified": True, "name": "Ann Google"})
+    assert USER_COOKIE_NAME in res.headers["set-cookie"] and res.headers["location"].startswith("http://localhost:3001")
+    assert db_session.query(UserAccount).count() == 1  # not a second account for the same person
+    user = db_session.query(UserAccount).one()
+    assert user.email == "Ann.Asker@Gmail.com" and user.full_name == "Ann" and user.email_verified is True
+    assert db_session.query(UserSocialIdentity).one().user_id == user.id
+
+
+def test_the_registered_password_still_works_after_a_google_sign_in_when_the_email_was_already_verified(client, db_session, monkeypatch):
+    from app.crud.user import authenticate_user
+
+    db_session.add(UserAccount(email="ivy@gmail.com", hashed_password=hash_password("Password123!"), full_name="Ivy", phone="", email_verified=True))
+    db_session.flush()
+    _sign_in(client, monkeypatch, {"sub": "g-12", "email": "ivy@gmail.com", "email_verified": True, "name": "Ivy"})
+    assert authenticate_user(db_session, "ivy@gmail.com", "Password123!") is not None  # a verified owner keeps both ways in
+
+
+def test_linking_to_an_unverified_registration_cancels_its_password_and_sessions(client, db_session, monkeypatch):
+    """Anyone can register an address they do not own. When the real owner proves it through Google, the earlier password
+    (set by whoever registered first) must stop working, and its sessions end."""
+    from app.crud.user import authenticate_user
+
+    squatter = UserAccount(email="victim@gmail.com", hashed_password=hash_password("SquatterPass1!"), full_name="Squatter", phone="", email_verified=False)
+    db_session.add(squatter)
+    db_session.flush()
+    res, _ = _sign_in(client, monkeypatch, {"sub": "g-13", "email": "victim@gmail.com", "email_verified": True, "name": "Real Owner"})
+    assert USER_COOKIE_NAME in res.headers["set-cookie"]
+    db_session.refresh(squatter)
+    assert authenticate_user(db_session, "victim@gmail.com", "SquatterPass1!") is None  # the squatter's password is dead
+    assert squatter.sessions_revoked_at is not None and squatter.password_changed_at is not None and squatter.email_verified is True
+
+
+def test_a_google_account_can_set_a_password_later_through_forgot_password(client, db_session, monkeypatch):
+    _sign_in(client, monkeypatch, {"sub": "g-14", "email": "jo@gmail.com", "email_verified": True, "name": "Jo"})
+    from app.crud.user import authenticate_user
+
+    assert authenticate_user(db_session, "jo@gmail.com", "anything-at-all") is None  # no usable password until one is set
+    assert db_session.query(UserAccount).filter_by(email="jo@gmail.com").one().email_verified is True
+
+
+def test_registering_with_the_email_of_a_google_account_is_refused_so_there_is_one_account(client, db_session, monkeypatch):
+    _sign_in(client, monkeypatch, {"sub": "g-15", "email": "kim@gmail.com", "email_verified": True, "name": "Kim"})
+    res = client.post("/api/users/register", json={"email": "kim@gmail.com", "password": "Password123!", "full_name": "Kim", "phone": "+1 2125551234"})
+    assert res.status_code == 409
+
+
+# -- an account made through Google has no password until one is set (option 1) -----------------------------------------
+
+def _google_user(client, db_session, monkeypatch, email="lee@gmail.com", sub="g-20"):
+    _sign_in(client, monkeypatch, {"sub": sub, "email": email, "email_verified": True, "name": "Lee"})
+    return db_session.query(UserAccount).filter_by(email=email).one()
+
+
+def test_a_google_made_account_is_flagged_as_having_no_password(client, db_session, monkeypatch):
+    assert _google_user(client, db_session, monkeypatch).has_password is False
+
+
+def test_an_account_registered_with_a_password_keeps_the_flag_after_google_links_it(client, db_session, monkeypatch):
+    db_session.add(UserAccount(email="mo@gmail.com", hashed_password=hash_password("Password123!"), full_name="Mo", phone="", email_verified=True))
+    db_session.flush()
+    _sign_in(client, monkeypatch, {"sub": "g-21", "email": "mo@gmail.com", "email_verified": True, "name": "Mo"})
+    assert db_session.query(UserAccount).filter_by(email="mo@gmail.com").one().has_password is True
+
+
+def test_the_flag_is_cleared_for_an_unverified_registration_whose_password_was_cancelled(client, db_session, monkeypatch):
+    db_session.add(UserAccount(email="nat@gmail.com", hashed_password=hash_password("SquatterPass1!"), full_name="S", phone="", email_verified=False))
+    db_session.flush()
+    _sign_in(client, monkeypatch, {"sub": "g-22", "email": "nat@gmail.com", "email_verified": True, "name": "Nat"})
+    assert db_session.query(UserAccount).filter_by(email="nat@gmail.com").one().has_password is False
+
+
+def _password_message(res):
+    detail = res.json().get("detail")
+    return detail if isinstance(detail, dict) else {"message": detail}
+
+
+def test_signing_in_with_a_password_to_a_google_account_says_to_use_google_or_set_a_password(client, db_session, monkeypatch):
+    _google_user(client, db_session, monkeypatch, "pat@gmail.com", "g-23")
+    res = client.post("/api/users/login", json={"email": "pat@gmail.com", "password": "whatever123"})
+    assert res.status_code == 401 and "Continue with Google" in res.json()["detail"] and "Forgot password" in res.json()["detail"]
+    other = client.post("/api/users/login", json={"email": "nobody@gmail.com", "password": "whatever123"})
+    assert other.json()["detail"] == "Invalid email or password"  # an unknown email still gets the plain message
+
+
+def test_the_places_that_ask_for_a_password_explain_how_to_set_one(client, db_session, monkeypatch):
+    from tests.conftest import auth_user_cookie
+
+    user = _google_user(client, db_session, monkeypatch, "quin@gmail.com", "g-24")
+    ck = auth_user_cookie(user)
+    for method, path, body in [
+        ("post", "/api/users/step-up", {"password": "x"}),
+        ("put", "/api/users/password", {"currentPassword": "x", "newPassword": "Password123!"}),
+        ("post", "/api/users/email-change", {"newEmail": "other@gmail.com", "currentPassword": "x"}),
+        ("post", "/api/users/account/close", {"password": "x", "reason": ""}),
+    ]:
+        res = client.request(method.upper(), path, json=body, cookies=ck)
+        msg = _password_message(res)
+        assert res.status_code == 400 and msg.get("code") == "NO_PASSWORD_SET", (path, res.status_code, res.text)
+        assert "no password yet" in msg["message"] and "Forgot password" in msg["message"]
+
+
+def test_setting_a_password_through_forgot_password_turns_the_flag_back_on_and_password_login_works(client, db_session, monkeypatch):
+    from app.crud.user import authenticate_user, update_user_password
+
+    user = _google_user(client, db_session, monkeypatch, "ray@gmail.com", "g-25")
+    assert user.has_password is False
+    update_user_password(db_session, user, "BrandNewPass1!")  # what the reset-link flow ends with
+    db_session.refresh(user)
+    assert user.has_password is True and authenticate_user(db_session, "ray@gmail.com", "BrandNewPass1!") is not None
+    res = client.post("/api/users/login", json={"email": "ray@gmail.com", "password": "BrandNewPass1!"})
+    assert res.status_code == 200 and res.json()["hasPassword"] is True
+
+
+def test_the_profile_says_whether_a_password_is_set(client, db_session, monkeypatch):
+    from tests.conftest import auth_user_cookie
+
+    user = _google_user(client, db_session, monkeypatch, "sol@gmail.com", "g-26")
+    me = client.get("/api/users/me", cookies=auth_user_cookie(user)).json()
+    assert me["hasPassword"] is False
+
+
+def test_production_checks_the_google_sign_in_settings():
+    from cryptography.fernet import Fernet
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    base = dict(environment="production", jwt_secret="a" * 48, seed_admin_password="a-secure-password-123",
+                cookie_secure=True, field_encryption_key=Fernet.generate_key().decode(), database_url="sqlite://",
+                public_api_url="https://api.zoikorooms.com", frontend_url="https://app.zoikorooms.com")
+    assert Settings(**base).google_oauth_client_id == ""  # off is fine: the button says it is not set up
+    ok = Settings(**base, google_oauth_client_id="id", google_oauth_client_secret="secret")
+    assert ok.google_oauth_client_id == "id"
+    with pytest.raises(ValidationError) as half:
+        Settings(**base, google_oauth_client_id="id")
+    assert "must both be set" in str(half.value)
+    with pytest.raises(ValidationError) as local:
+        Settings(**{**base, "public_api_url": "http://localhost:8000"}, google_oauth_client_id="id", google_oauth_client_secret="s")
+    assert "PUBLIC_API_URL must be the public https" in str(local.value)
+    with pytest.raises(ValidationError) as site:
+        Settings(**{**base, "frontend_url": "http://app.zoikorooms.com"}, google_oauth_client_id="id", google_oauth_client_secret="s")
+    assert "FRONTEND_URL must be the public https" in str(site.value)
