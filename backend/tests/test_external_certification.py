@@ -524,7 +524,7 @@ def test_fingerprint_ignores_order():
 def test_a_provider_key_in_a_client_payload_is_caught(monkeypatch):  # C12
     assert contains_secret('{"rentcast_api_key": "abcd1234efgh5678ijkl"}')
     assert contains_secret("window.cfg = {k: 'live-key-0123456789'}", known_secrets=["live-key-0123456789"])
-    assert contains_secret("sk_" + "live_" + "a" * 24)
+    assert contains_secret("sk_" + "live_" + "a" * 24)  # built in pieces so no key-shaped literal sits in the source
     assert not contains_secret("<div>Private room in Dallas</div>")
 
 
