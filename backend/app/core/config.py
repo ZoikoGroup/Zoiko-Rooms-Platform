@@ -379,6 +379,10 @@ class Settings(BaseSettings):
     # market and capability exists (default DENY). Off keeps today's behaviour (the source registry and the
     # kill switches alone decide) so nothing disappears before certifications are recorded; turn it on at go-live.
     external_require_certification: bool = False
+    # Sign in with Google (OAuth 2.0 web client from Google Cloud Console). Empty = the button reports "not set up".
+    # The redirect URI to register with Google is {PUBLIC_API_URL}/api/users/oauth/google/callback.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
     # ZR-EXT-DQ-001 SS7.1: a source's own coordinates and the address geocode may differ by this much before the
     # candidate's location is flagged CONFLICT (a proposed default, to be tuned per market).
     external_location_outlier_meters: int = 500
@@ -555,7 +559,7 @@ class Settings(BaseSettings):
 
     @field_validator("google_maps_api_key", "mapbox_access_token",
                      "here_api_key", "public_search_service_token", "source_operator_token", "trademe_consumer_key", "trademe_consumer_secret", "rentcast_api_key", "domain_api_key",
-                     "esign_api_key", "esign_webhook_secret", mode="before")
+                     "esign_api_key", "esign_webhook_secret", "google_oauth_client_id", "google_oauth_client_secret", mode="before")
     @classmethod
     def _strip_secret(cls, value):
         """Stray whitespace around a key (e.g. in .env) is never part of it;
