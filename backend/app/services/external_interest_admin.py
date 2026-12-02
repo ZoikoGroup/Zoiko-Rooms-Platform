@@ -42,7 +42,7 @@ from app.services import external_owner_lookup as owners
 from app.services import source_budget
 from app.services.audit_ext import log_external_search_event
 from app.services.external_outreach import OUTREACH_FLAG
-from app.services.external_search_crypto import decrypt_contact
+from app.services.external_search_crypto import decrypt_contact, encrypt_optional
 from app.services.external_interest import wipe_pending
 from app.services.feature_flags import is_enabled
 from app.services.market_legal_pack import outreach_channel_allowed
@@ -69,6 +69,24 @@ class Interest:
     opp: ExternalOpportunity | None = None
     pending: ExternalPendingInterest | None = None
     outreach_status: str | None = None
+
+
+# -- correcting the provider's email ----------------------------------------------------------
+
+_EMAIL_SHAPE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]{2,}$")
+
+
+def set_provider_email(db: Session, interest: Interest, email: str) -> str:
+    """The super admin corrects the address the invitation goes to (a wrong, outdated or test address). Only for a
+    room that has been saved as an opportunity. Nothing is sent by this; the usual policy checks still run on send."""
+    cleaned = (email or "").strip()
+    if interest.opp is None:
+        raise ValueError("This entry has no saved room yet, so its contact cannot be edited.")
+    if len(cleaned) > 254 or not _EMAIL_SHAPE.match(cleaned):
+        raise ValueError("Enter one valid email address.")
+    interest.opp.provider_contact_encrypted = encrypt_optional(cleaned)
+    db.flush()
+    return cleaned
 
 
 # -- building the entries ---------------------------------------------------------------------

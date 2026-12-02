@@ -14,6 +14,7 @@ import {
   previewInterestInvitation,
   previewOwnerLetter,
   previewUnreachable,
+  editInterestProviderEmail,
   sendInterestInvitation,
   type InterestEntry,
   type InterestStage,
@@ -301,7 +302,25 @@ function EmailInvite({ entry, onChanged }: { entry: InterestEntry; onChanged: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
   const to = entry.emailInvite.to;
+
+  async function saveEmail() {
+    setBusy(true);
+    setError("");
+    try {
+      await editInterestProviderEmail(entry.key, draft.trim());
+      setEditing(false);
+      setPreview(null);
+      setNote("The invitation address was updated. Nothing was sent.");
+      onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function review() {
     setBusy(true);
@@ -333,12 +352,53 @@ function EmailInvite({ entry, onChanged }: { entry: InterestEntry; onChanged: ()
   return (
     <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Email invitation">
       <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Invite by email</p>
-      {to ? (
-        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-          Goes to the listing contact the source gave: <strong>{to}</strong>.
-        </p>
+      {editing ? (
+        <form
+          className="mt-2 flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveEmail();
+          }}
+        >
+          <input
+            type="email"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            aria-label="Invitation email address"
+            required
+            autoFocus
+            className="min-w-[14rem] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+          />
+          <button type="submit" disabled={busy || !draft.trim()} className={CARD_ACTION_CLASS}>
+            {busy ? "Saving..." : "Save address"}
+          </button>
+          <button type="button" onClick={() => setEditing(false)} disabled={busy} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+            Cancel
+          </button>
+        </form>
       ) : (
-        <p className="mt-1 text-xs text-slate-500">The source gave no email for this room, so nothing can be emailed.</p>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          {to ? (
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Goes to the listing contact the source gave: <strong>{to}</strong>.
+            </p>
+          ) : (
+            <p className="text-xs text-slate-500">The source gave no email for this room, so nothing can be emailed.</p>
+          )}
+          {entry.key.startsWith("opp-") && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(to ?? "");
+                setEditing(true);
+                setNote("");
+              }}
+              className="text-xs font-bold text-[#0E2F73] underline dark:text-blue-300"
+            >
+              Edit address
+            </button>
+          )}
+        </div>
       )}
       {!entry.emailInvite.canSend && entry.emailInvite.blockedReasons.length > 0 && (
         <p className="mt-1 text-xs text-slate-500" aria-label="Why an email cannot be sent">

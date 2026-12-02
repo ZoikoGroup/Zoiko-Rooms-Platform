@@ -394,6 +394,11 @@ export async function sendInterestInvitation(key: string): Promise<{ status: str
   return { status: String(raw.status ?? ""), sentAt: String(raw.sent_at ?? "") };
 }
 
+/** Correct the email the invitation goes to (nothing is sent). */
+export async function editInterestProviderEmail(key: string, email: string): Promise<void> {
+  await request<Json>(`${interestPath(key)}/provider-email`, { method: "PUT", body: JSON.stringify({ email }) });
+}
+
 export interface OwnerLetter {
   addressee: string[];
   salutation: string;

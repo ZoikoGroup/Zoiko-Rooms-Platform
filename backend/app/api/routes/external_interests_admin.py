@@ -161,6 +161,31 @@ def recheck_source(
     return {"recheck": result, "owner_lookup": svc.lookup_info()}
 
 
+class _EmailIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+
+
+@router.put("/{key}/provider-email")
+def edit_provider_email(
+    key: str, payload: _EmailIn, request: Request,
+    admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Correct the address the invitation goes to. Sends nothing; the contact rules still apply when it is sent."""
+    interest = _interest_or_404(db, key)
+    try:
+        svc.set_provider_email(db, interest, payload.email)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    # the address itself is personal data: the audit trail records who changed it, never the address
+    log_external_search_event(
+        db, action="external_interests.provider_email_edited", resource_type="external_interest", resource_id=key,
+        correlation_id=get_correlation_id(request), reason=f"admin:{admin.id}",
+    )
+    db.commit()
+    return {"view": _view(db, _interest_or_404(db, key))}
+
+
 @router.get("/{key}/invitation-preview")
 def invitation_preview(key: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     """The email that would go to the room's listing contact. Sends nothing."""

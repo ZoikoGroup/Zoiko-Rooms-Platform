@@ -214,6 +214,23 @@ def test_an_email_invitation_goes_only_to_a_contact_the_source_gave(client, db_s
     assert client.post(f"{BASE}/opp-{with_contact.id}/invite", json={"confirm": True}, cookies=ck).status_code == 409
 
 
+def test_the_admin_can_correct_the_address_an_invitation_goes_to(client, db_session):
+    _, opp = _signed_up(db_session, "x@example.test", i=1, contact="agent@example.com")
+    _, pending = _pending(db_session, i=2), None
+    ck = _ck(db_session)
+    bad = client.put(f"{BASE}/opp-{opp.id}/provider-email", json={"email": "not an email"}, cookies=ck)
+    assert bad.status_code == 400
+    ok = client.put(f"{BASE}/opp-{opp.id}/provider-email", json={"email": " me@mine.example "}, cookies=ck)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["view"]["email_invite"]["to"] == "me@mine.example"
+    sent = client.post(f"{BASE}/opp-{opp.id}/invite", json={"confirm": True}, cookies=ck)
+    assert sent.status_code == 200, sent.text
+    (to, _, _k), = _setup.sent  # type: ignore[attr-defined]
+    assert to == "me@mine.example"  # the corrected address, never the one the source gave
+    assert client.put(f"{BASE}/opp-999/provider-email", json={"email": "a@b.example"}, cookies=ck).status_code == 404
+    assert client.put(f"{BASE}/opp-{opp.id}/provider-email", json={"email": "a@b.example"}).status_code == 401
+
+
 def test_the_list_says_how_each_entry_can_be_invited(client, db_session):
     _, opp = _signed_up(db_session, i=1, contact="agent@example.com")
     item = client.get(BASE, cookies=_ck(db_session)).json()["interests"][0]

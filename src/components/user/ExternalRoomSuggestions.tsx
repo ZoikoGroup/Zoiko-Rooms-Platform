@@ -3,12 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
-import { Loader2, X } from "lucide-react";
+import { Calendar, Loader2, X } from "lucide-react";
 import { ApiError } from "@/lib/api-client";
 import { CARD_ACTION_CLASS, ExternalRoomCard, cardTitle } from "@/components/user/ExternalRoomCard";
+import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
 import { PhoneInputWithCountry } from "@/components/ui/PhoneInputWithCountry";
 import { LEAD_SUMMARY_FIELDS, requestProviderContact } from "@/lib/external-search";
 import { filterExternalCards, type ExternalFilterInput } from "@/lib/external-room-filters";
+import { aboveValue, humanizeRoomType, priceStepsFor } from "@/lib/find-a-room-search";
+import { formatCurrency, todayIsoDate } from "@/lib/utils";
 import { splitPhoneNumber, validatePhoneWithCountry } from "@/lib/phone-validation";
 import { findARoomReturn } from "@/lib/safe-next";
 import {
@@ -37,6 +40,20 @@ const COPY = {
 type Phase = "idle" | "claiming" | "capture" | "signup" | "signin" | "consent" | "sending" | "done";
 
 const MIN_CITY_LENGTH = 3;
+
+/** What a renter can ask for under "Objective requirements": the facilities the Find a Room filters know, picked
+ *  (several at once) instead of typed. The provider is sent them as one short line, which the server keeps to 120
+ *  characters, so the list stops accepting more once that is reached rather than cutting the end off silently. */
+const REQUIREMENT_CHOICES = [
+  "Furnished", "Part furnished", "Unfurnished", "Wi-Fi", "Workspace", "Laundry", "Kitchen", "Private bathroom",
+  "Air conditioning", "Parking", "Balcony", "Step-free entrance", "Lift access", "Pets allowed",
+] as const;
+const FURNISHING_CHOICES: string[] = ["Furnished", "Part furnished", "Unfurnished"];
+const REQUIREMENTS_MAX = 120;
+
+function parseRequirements(text: string | undefined): string[] {
+  return (text ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+}
 
 /** The popup's title for each step (the same popup style as the Zoiko Rooms apply and room-detail popups). */
 const DIALOG_TITLE: Partial<Record<Phase, string>> = {
@@ -146,7 +163,7 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
             freshness: null, roomDetails: null, ...first.card,
           });
           setOpportunityId(first.opportunityId);
-          setDetails({ desired_area: first.card.locationCity ?? "", room_type: first.card.roomType ?? "" });
+          setDetails({ desired_area: first.card.locationCity ?? "", room_type: humanizeRoomType(first.card.roomType) });
           setPhase("consent");
           if (claimed.length > 1) {
             setNote(`You saved ${claimed.length} rooms. We are continuing with the most recent one; the others are in your room requests.`);
@@ -215,7 +232,7 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
     try {
       const claimed = await claimExternalCard(card.handle);
       setOpportunityId(claimed.opportunityId);
-      setDetails({ desired_area: card.locationCity ?? city, room_type: card.roomType ?? "" });
+      setDetails({ desired_area: card.locationCity ?? city, room_type: humanizeRoomType(card.roomType) });
       setPhase("consent");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -289,6 +306,31 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
       setSaving(false);
     }
   }
+
+  // The choices for the dropdowns in the consent step: the same room types as the page's Room Type filter, and the same
+  // price steps (in the same currency) as its Price filter, so the two never look or read differently.
+  const roomTypeChoices = useMemo(() => {
+    const seen = new Set<string>();
+    const add = (v: string | null | undefined) => {
+      const t = humanizeRoomType(v);
+      if (t) seen.add(t);
+    };
+    result?.cards.forEach((card) => add(card.roomType));
+    add(details.room_type);
+    ["Private room", "Entire place", "Shared room", "Studio"].forEach(add);
+    return [...seen].sort((a, b) => a.localeCompare(b)).map((t) => ({ value: t, label: t }));
+  }, [result, details.room_type]);
+
+  const budgetChoices = useMemo(() => {
+    const currency = filters?.priceCurrency || active?.currency || "USD";
+    const steps = priceStepsFor(currency, filters?.rates);
+    const top = Math.max(...steps);
+    const fmt = (n: number) => formatCurrency(n, currency);
+    return [
+      ...steps.map((v) => ({ value: `Up to ${fmt(v)} / month`, label: `Up to ${fmt(v)}` })),
+      { value: `Above ${fmt(top)} / month`, label: `Above ${fmt(top)}` },
+    ];
+  }, [filters, active]);
 
   function toggleConsent(key: string) {
     setConsent((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]));
@@ -553,51 +595,149 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
 
               {(phase === "consent" || phase === "sending") && (
                 <div className="mt-4">
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                  <p className="rounded-xl bg-slate-50 px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
                     The provider is not told your name or contact details at this stage, only what you tick below. They
                     will be asked to verify and agree to our terms first, and you choose later whether to share more.
                   </p>
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {LEAD_SUMMARY_FIELDS.map((f) => (
-                      <div key={f.key} className="text-xs">
-                        <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
-                          <input type="checkbox" checked={consent.includes(f.key)} onChange={() => toggleConsent(f.key)} />
-                          {f.label}
-                        </label>
-                        {consent.includes(f.key) && (
-                          <input
-                            type="text"
-                            value={details[f.key] ?? ""}
-                            onChange={(e) => setDetails((d) => ({ ...d, [f.key]: e.target.value }))}
-                            className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-                            aria-label={f.label}
-                          />
-                        )}
-                      </div>
-                    ))}
+                  <p className="mt-4 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Choose what to share
+                  </p>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {LEAD_SUMMARY_FIELDS.map((f) => {
+                      const on = consent.includes(f.key);
+                      return (
+                        <div
+                          key={f.key}
+                          className={`rounded-xl border p-3 text-xs transition-colors ${on && f.key === "requirements" ? "sm:col-span-2" : ""} ${
+                            on
+                              ? "border-[#0E2F73] bg-blue-50/60 dark:border-blue-400 dark:bg-blue-950/30"
+                              : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600"
+                          }`}
+                        >
+                          <label className="flex cursor-pointer items-start gap-2.5 font-semibold text-slate-800 dark:text-slate-200">
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              onChange={() => toggleConsent(f.key)}
+                              className="mt-0.5 h-4 w-4 shrink-0 accent-[#0E2F73]"
+                            />
+                            <span className="leading-snug">{f.label}</span>
+                          </label>
+                          {on && f.key === "move_in_window" && (
+                            <div className="mt-2.5 flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 focus-within:border-[#0C2B4E] focus-within:ring-2 focus-within:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-800">
+                              <Calendar className="size-3.5 shrink-0 text-[#0E2F73] dark:text-blue-400" />
+                              <input
+                                type="date"
+                                min={todayIsoDate()}
+                                value={details[f.key] ?? ""}
+                                onChange={(e) => setDetails((d) => ({ ...d, [f.key]: e.target.value }))}
+                                className="h-10 w-full bg-transparent text-xs font-medium text-[#0C2B4E] outline-none dark:text-slate-200"
+                                aria-label={f.label}
+                              />
+                            </div>
+                          )}
+                          {on && (f.key === "budget_band" || f.key === "room_type") && (
+                            <div className="mt-2.5">
+                              <RoundedFilterDropdown
+                                value={details[f.key] ?? ""}
+                                onChange={(v) => setDetails((d) => ({ ...d, [f.key]: v }))}
+                                options={f.key === "room_type" ? roomTypeChoices : budgetChoices}
+                                placeholder={f.key === "room_type" ? "Select a room type" : "Select a budget"}
+                                size="sm"
+                              />
+                            </div>
+                          )}
+                          {on && f.key === "requirements" && (() => {
+                            const picked = parseRequirements(details.requirements);
+                            const toggle = (item: string) => {
+                              let next = picked.includes(item) ? picked.filter((x) => x !== item) : [...picked, item];
+                              // furnishing is one answer, not several
+                              if (!picked.includes(item) && FURNISHING_CHOICES.includes(item)) {
+                                next = next.filter((x) => x === item || !FURNISHING_CHOICES.includes(x));
+                              }
+                              if (next.join(", ").length > REQUIREMENTS_MAX) return;
+                              setDetails((d) => ({ ...d, requirements: next.join(", ") }));
+                            };
+                            const full = picked.join(", ").length >= REQUIREMENTS_MAX - 12;
+                            return (
+                              <div className="mt-2.5">
+                                <div role="group" aria-label="Facilities you need" className="flex flex-wrap gap-1.5">
+                                  {REQUIREMENT_CHOICES.map((item) => {
+                                    const isOn = picked.includes(item);
+                                    return (
+                                      <button
+                                        key={item}
+                                        type="button"
+                                        aria-pressed={isOn}
+                                        onClick={() => toggle(item)}
+                                        className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                                          isOn
+                                            ? "border-[#0E2F73] bg-[#0E2F73] text-white"
+                                            : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                        }`}
+                                      >
+                                        {item}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {picked.length === 0
+                                    ? "Pick as many as you need."
+                                    : full
+                                      ? "That is the most that can be sent. Remove one to add another."
+                                      : `${picked.length} selected`}
+                                </p>
+                              </div>
+                            );
+                          })()}
+                          {on && f.key !== "move_in_window" && f.key !== "budget_band" && f.key !== "room_type" && f.key !== "requirements" && (
+                            <input
+                              type="text"
+                              value={details[f.key] ?? ""}
+                              onChange={(e) => setDetails((d) => ({ ...d, [f.key]: e.target.value }))}
+                              className="mt-2.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[#0E2F73] focus:ring-2 focus:ring-blue-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              aria-label={f.label}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                  <textarea
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    maxLength={500}
-                    placeholder="Optional note (do not include phone numbers or email addresses)"
-                    className="mt-3 w-full rounded-xl border border-slate-200 p-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-                    rows={2}
-                  />
+
+                  <label className="mt-4 block text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Note for the provider <span className="font-medium normal-case tracking-normal">(optional)</span>
+                    <textarea
+                      value={message}
+                      onChange={(e) => setMessage(e.target.value)}
+                      maxLength={500}
+                      placeholder="Do not include phone numbers or email addresses"
+                      className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-white p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-[#0E2F73] focus:ring-2 focus:ring-blue-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      rows={3}
+                    />
+                    <span className="mt-1 block text-right text-[11px] font-normal normal-case tracking-normal text-slate-400">
+                      {message.length}/500
+                    </span>
+                  </label>
                   {error && (
-                    <p role="alert" className="mt-2 text-xs text-red-600">
+                    <p role="alert" className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
                       {error}
                     </p>
                   )}
-                  <button
-                    type="button"
-                    onClick={sendRequest}
-                    disabled={phase === "sending" || consent.length === 0}
-                    className="mt-3 flex items-center gap-2 rounded-xl bg-[#0E2F73] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0B2560] disabled:opacity-50"
-                  >
-                    {phase === "sending" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    Send request
-                  </button>
+                  <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={sendRequest}
+                      disabled={phase === "sending" || consent.length === 0}
+                      className="flex items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#0B2560] disabled:opacity-50"
+                    >
+                      {phase === "sending" && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Send request
+                    </button>
+                    {consent.length === 0 && (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">Tick at least one item to share.</span>
+                    )}
+                  </div>
                 </div>
               )}
 
