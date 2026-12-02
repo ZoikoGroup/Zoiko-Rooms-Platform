@@ -94,6 +94,16 @@ export interface AvailabilityAnswer {
   text: string;
 }
 
+/** What the source said when asked again about this one room. It can only rule a room out, never confirm it. */
+export interface SourceRecheck {
+  status: "ACTIVE" | "INACTIVE" | "NOT_FOUND" | "DISABLED" | "NOT_CONFIGURED" | "NOT_ALLOWED" | "BUDGET_EXHAUSTED" | "SOURCE_UNAVAILABLE" | "ERROR" | "WRONG_SOURCE";
+  text: string;
+  requestMade: boolean;
+  /** False when there is no stored candidate to update (a customer who has not signed up). */
+  saved: boolean;
+  availability: AvailabilityAnswer;
+}
+
 export interface SourcingRoom {
   roomKey: string;
   area: string | null;
@@ -255,6 +265,22 @@ function toLocation(value: unknown): LocationAnswer {
     verdict: VERDICTS.includes(verdict) ? verdict : "NOT_CHECKED",
     text: String(l.text ?? "The location has not been checked yet."),
     saved: l.saved !== false,
+  };
+}
+
+/** Ask the source about this entry's room again (ONE request). A withdrawn room is taken down. */
+export async function recheckInterestWithSource(key: string): Promise<{ recheck: SourceRecheck; info: OwnerLookupInfo }> {
+  const raw = await request<Json>(`${interestPath(key)}/source-recheck`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+  const r = (raw.recheck && typeof raw.recheck === "object" ? raw.recheck : {}) as Json;
+  return {
+    recheck: {
+      status: String(r.status ?? "ERROR") as SourceRecheck["status"],
+      text: String(r.text ?? "The source did not give a usable answer. Nothing was changed."),
+      requestMade: r.request_made === true,
+      saved: r.saved !== false,
+      availability: toAvailability(r.availability),
+    },
+    info: toLookupInfo(raw.owner_lookup),
   };
 }
 

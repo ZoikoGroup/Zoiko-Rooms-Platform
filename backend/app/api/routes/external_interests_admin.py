@@ -143,6 +143,24 @@ def check_location(
     return {"location": result}
 
 
+@router.post("/{key}/source-recheck")
+def recheck_source(
+    key: str, payload: _ConfirmIn, request: Request,
+    admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Ask the source about this one room now (one request). It can only rule a room out; it never confirms one."""
+    if not payload.confirm:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Confirm that you want to ask the source (it uses one request).")
+    interest = _interest_or_404(db, key)
+    result = svc.recheck_source(db, interest)
+    log_external_search_event(
+        db, action="external_interests.source_rechecked", resource_type="external_interest", resource_id=key,
+        correlation_id=get_correlation_id(request), reason=f"admin:{admin.id};status={result['status']};request={result['request_made']}",
+    )
+    db.commit()
+    return {"recheck": result, "owner_lookup": svc.lookup_info()}
+
+
 @router.get("/{key}/invitation-preview")
 def invitation_preview(key: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     """The email that would go to the room's listing contact. Sends nothing."""

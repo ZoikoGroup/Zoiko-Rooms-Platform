@@ -221,9 +221,19 @@ class RentCastProvider:
         return out
 
     def search(self, client: httpx.Client, *, city: str, limit: int) -> list[ExternalCandidate]:
+        from app.services.external_search_region import search_region
+
+        params: dict[str, Any] = {"city": city, "status": "Active", "limit": limit}
+        region = search_region.get()
+        if region:
+            params["state"] = region  # a city name is not unique (Birmingham MI / AL): the source takes a state
+        if settings.external_max_days_on_market > 0:
+            # Only listings advertised within the window, so a search does not spend its slots on adverts that are
+            # hundreds of days old and would be hidden anyway.
+            params["daysOld"] = f"1-{settings.external_max_days_on_market}"
         res = client.get(
             self.url,
-            params={"city": city, "status": "Active", "limit": limit},
+            params=params,
             headers={"X-Api-Key": settings.rentcast_api_key, "Accept": "application/json"},
         )
         res.raise_for_status()
@@ -387,6 +397,18 @@ def monthly_cap(source_id: str) -> int:
     return settings.rentcast_monthly_request_cap if source_id == "rentcast" else 0
 
 
+def _scope(source_id: str, city: str) -> str:
+    """What a stored result is keyed by: the city plus the state hint and recency window that shaped the source's
+    answer. A result fetched for "Birmingham" with no window is not reused for "Birmingham, MI" within 60 days."""
+    if source_id != "rentcast":
+        return city
+    from app.services.external_search_region import search_region
+
+    region = search_region.get()
+    days = settings.external_max_days_on_market
+    return f"{city.strip()}{', ' + region if region else ''}{' |d' + str(days) if days > 0 else ''}"
+
+
 def fetch_candidates(
     provider: ListingProvider, *, city: str, limit: int, ttl_seconds: int
 ) -> list[ExternalCandidate]:
@@ -396,7 +418,8 @@ def fetch_candidates(
     manual = getattr(provider, "manual_search", None)
     if manual is not None and settings.rentcast_manual_mode:
         return manual(city=city, limit=limit)
-    key = (provider.source_id, city.strip().lower())
+    scope = _scope(provider.source_id, city)
+    key = (provider.source_id, scope.strip().lower())
     now = time.monotonic()
     hit = _cache.get(key)
     if hit and hit[0] > now:
@@ -404,7 +427,7 @@ def fetch_candidates(
     # A copy kept in the database by an earlier search (survives restarts, shared by all visitors).
     from app.services import external_listing_store
 
-    stored = external_listing_store.reuse(provider.source_id, city, limit)
+    stored = external_listing_store.reuse(provider.source_id, scope, limit)
     if stored is not None:
         return stored
     # ZR-EXT-API-001 SR-18: an open breaker (repeated failures or a 429) means no call and
@@ -436,7 +459,7 @@ def fetch_candidates(
     # instead of claiming it was checked just now.
     asked_at = datetime.now(timezone.utc).isoformat()
     candidates = [replace(c, fetched_at=asked_at) for c in candidates]
-    external_listing_store.remember(provider.source_id, city, candidates)
+    external_listing_store.remember(provider.source_id, scope, candidates)
     if ttl_seconds > 0:
         _cache[key] = (now + ttl_seconds, candidates)
     return candidates[:limit]

@@ -6,6 +6,7 @@ import { ExternalInterestsManager, printLetter } from "@/components/admin/Extern
 vi.mock("@/lib/external-rooms-admin", async (orig) => ({
   ...(await orig<typeof import("@/lib/external-rooms-admin")>()),
   checkInterestLocation: vi.fn(),
+  recheckInterestWithSource: vi.fn(),
   listInterests: vi.fn(),
   lookUpInterestOwner: vi.fn(),
   previewInterestInvitation: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("@/lib/external-rooms-admin", async (orig) => ({
 
 import {
   checkInterestLocation,
+  recheckInterestWithSource,
   listInterests,
   lookUpInterestOwner,
   markUnreachable,
@@ -451,5 +453,46 @@ describe("availability", () => {
     render(<ExternalInterestsManager />);
     fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
     expect(await screen.findByLabelText("Availability")).toHaveTextContent("No longer available");
+  });
+});
+
+describe("recheck with the source", () => {
+  it("asks the source once on request and shows a withdrawn room as no longer available", async () => {
+    show([entry()]);
+    vi.mocked(recheckInterestWithSource).mockResolvedValue({
+      recheck: { status: "INACTIVE", requestMade: true, saved: true, text: "The source has removed this listing, so the room is no longer available. It has been taken down.",
+        availability: { state: "UNAVAILABLE", text: "The source or the owner says this room is no longer available." } },
+      info: { enabled: true, used: 10, cap: 45 },
+    });
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /recheck with source \(uses 1 request\)/i }));
+    await waitFor(() => expect(recheckInterestWithSource).toHaveBeenCalledWith("opp-1"));
+    const box = await screen.findByLabelText("Availability");
+    await waitFor(() => expect(box).toHaveTextContent("No longer available"));
+    expect(box).toHaveTextContent("It has been taken down");
+    expect(screen.queryByRole("button", { name: /recheck with source/i })).toBeNull();
+  });
+
+  it("says an active answer only means the source still lists it", async () => {
+    show([entry()]);
+    vi.mocked(recheckInterestWithSource).mockResolvedValue({
+      recheck: { status: "ACTIVE", requestMade: true, saved: true, text: "The source still lists this room as active. That only means it has not been removed: the owner still has to confirm it is available.",
+        availability: { state: "ADVERTISED", text: "The source lists this room as active, but that does not mean it is available to rent." } },
+      info: ON,
+    });
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /recheck with source/i }));
+    const box = await screen.findByLabelText("Availability");
+    await waitFor(() => expect(box).toHaveTextContent("owner still has to confirm"));
+    expect(box).toHaveTextContent("Advertised, not confirmed");
+  });
+
+  it("offers no recheck for a source other than RentCast", async () => {
+    show([entry({ room: { ...entry().room, sourceId: "domain_au" } })]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    expect(await screen.findByRole("button", { name: /recheck with source/i })).toBeDisabled();
   });
 });

@@ -119,7 +119,9 @@ def load_interests(db: Session, *, limit: int = 100, now: datetime | None = None
 
     opps = db.scalars(
         select(ExternalOpportunity)
-        .where(ExternalOpportunity.discovered_by_user_id.isnot(None), ExternalOpportunity.status != "BLOCKED")
+        # A lead suppressed by a report stays hidden; a room the source withdrew stays listed so the customer can be told.
+        .where(ExternalOpportunity.discovered_by_user_id.isnot(None),
+               or_(ExternalOpportunity.status != "BLOCKED", ExternalOpportunity.listing_status == "INACTIVE"))
         .order_by(ExternalOpportunity.discovered_at.desc(), ExternalOpportunity.id.desc())
         .limit(limit)
     ).all()
@@ -381,11 +383,13 @@ def unreachable_message(db: Session, interest: Interest) -> dict[str, Any]:
     s = invites.room_summary(interest.room)
     city = _city_for_link(interest)
     rent = f" at {s['rent_text']}" if s["rent_text"] else ""
+    withdrawn = interest.opp is not None and interest.opp.listing_status == "INACTIVE"
     lines = [
         f"You showed interest in a {s['room_type'].lower()} in {s['area']}{rent}.",
-        "We don't have contact details for the owner of this room yet, so we haven't been able to reach them.",
+        *(["The source of this listing has removed it, so the room is no longer available."] if withdrawn else [
+            "We don't have contact details for the owner of this room yet, so we haven't been able to reach them."]),
         "Nothing about you was shared with the owner or with anyone else.",
-        "We can't confirm that the room is still available.",
+        *([] if withdrawn else ["We can't confirm that the room is still available."]),
     ]
     if interest.pending is None:
         lines.append("Your request stays on file in your Zoiko Rooms account.")
@@ -398,7 +402,7 @@ def unreachable_message(db: Session, interest: Interest) -> dict[str, Any]:
     base = f"{settings.email_site_url}/find-a-room"
     return {
         "subject": "Zoiko Rooms: an update on the room you asked about",
-        "heading": "We can't reach the owner of this room yet",
+        "heading": "This room is no longer available" if withdrawn else "We can't reach the owner of this room yet",
         "body_lines": lines,
         "cta_label": f"See rooms in {city}" if city else "See rooms",
         "cta_url": f"{base}?city={quote(city)}" if city else base,
@@ -472,6 +476,9 @@ def availability_view(interest: Interest, now: datetime | None = None) -> dict[s
     seen = room.fetched_at
     opp = interest.opp
     checked = f" Checked with the source on {seen.date().isoformat()}." if isinstance(seen, datetime) else ""
+    last_seen = (opp.source_last_seen_at if opp is not None else None)
+    if isinstance(last_seen, datetime):
+        checked += f" The source last saw it active on {last_seen.date().isoformat()}."
     listed = f" It has been listed for about {int(days)} day{'' if int(days) == 1 else 's'}." if isinstance(days, (int, float)) else ""
     if opp is not None:
         if opp.listing_status == "INACTIVE" or opp.room_availability == "UNAVAILABLE":
@@ -571,3 +578,52 @@ def check_location(db: Session, interest: Interest, *, actor: str) -> dict[str, 
     else:
         state = locv.UNRESOLVED
     return verdict_for(state, outcome.reasons, saved=False)
+
+
+# -- ask the source again about this one room ------------------------------------------------------------------
+
+_RECHECK_TEXT = {
+    "ACTIVE": "The source still lists this room as active. That only means it has not been removed: the owner still has to confirm it is available.",
+    "INACTIVE": "The source has removed this listing, so the room is no longer available. It has been taken down.",
+    "NOT_FOUND": "The source no longer has this listing, so the room is no longer available. It has been taken down.",
+    "DISABLED": "Checking with the source is switched off.",
+    "NOT_CONFIGURED": "No source key is set, so nothing was checked.",
+    "NOT_ALLOWED": "The source rights do not allow this check right now, so nothing was checked.",
+    "BUDGET_EXHAUSTED": "This month's source allowance is used up, so nothing was checked.",
+    "SOURCE_UNAVAILABLE": "The source is not answering right now. Nothing was changed; try again later.",
+    "ERROR": "The source did not give a usable answer. Nothing was changed.",
+    "WRONG_SOURCE": "Only RentCast rooms can be checked this way.",
+}
+
+
+def recheck_source(db: Session, interest: Interest, *, now: datetime | None = None, client: Any = None) -> dict[str, Any]:
+    """Ask the source about this room now (one request). A removed room is taken down. For a customer who has not
+    signed up there is no candidate to update, so the stored search copy is purged and the answer is not saved."""
+    from app.services import external_source_recheck as rc
+
+    now = now or datetime.now(timezone.utc)
+    room = interest.room
+    if room.source_id != rc.SOURCE_ID:
+        result = rc.RecheckResult(rc.WRONG_SOURCE)
+    else:
+        result = rc.fetch_status(room.external_id, client=client, now=now)
+    saved = True
+    if result.gone:
+        if interest.opp is not None:
+            rc.apply_to_opportunity(db, interest.opp, result, now)
+        else:
+            rc.purge_stored_copy(db, room.source_id, room.external_id)
+            saved = False
+    elif result.status == rc.ACTIVE and interest.opp is not None:
+        rc.apply_to_opportunity(db, interest.opp, result, now)
+    elif result.status == rc.ACTIVE:
+        saved = False
+    availability = availability_view(interest, now)
+    if result.gone and interest.opp is None:
+        availability = {"state": UNAVAILABLE, "text": _RECHECK_TEXT[result.status]}
+    return {
+        "status": result.status, "request_made": result.request_made, "text": _RECHECK_TEXT.get(result.status, _RECHECK_TEXT["ERROR"]),
+        "saved": saved, "availability": availability,
+        "last_seen_at": result.last_seen_at.isoformat() if result.last_seen_at else None,
+        "removed_at": result.removed_at.isoformat() if result.removed_at else None,
+    }

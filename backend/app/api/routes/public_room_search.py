@@ -81,6 +81,8 @@ class PublicRoomSearchRequest(BaseModel):
     min_price: int | None = Field(default=None, ge=0)
     max_price: int | None = Field(default=None, ge=0)
     room_type: str | None = Field(default=None, max_length=60)
+    # US state ("MA" or "Massachusetts"); "Palmer, MA" typed in the city box works too.
+    region: str | None = Field(default=None, max_length=40)
 
 
 class PublicRoomSearchResponse(BaseModel):
@@ -202,9 +204,12 @@ def public_room_search(
             "Too many searches. Please wait a moment and try again.",
         )
 
+    from app.services.external_search_region import region_hint, split_city_region
+
+    city_text, region = split_city_region(payload.city, payload.region)
     query = SearchQuery(
         q=payload.q,
-        city=payload.city.strip(),
+        city=city_text,
         country=payload.country.strip(),
         min_price=payload.min_price,
         max_price=payload.max_price,
@@ -257,13 +262,14 @@ def public_room_search(
     elif internal_count > 0:
         allow_external = False
 
-    result = orchestrator.search(
-        db,
-        query,
-        correlation_id=get_correlation_id(request),
-        allow_external=allow_external,
-        public_visitor=True,
-    )
+    with region_hint(region):  # the source gets the state; the internal search keeps the plain city
+        result = orchestrator.search(
+            db,
+            query,
+            correlation_id=get_correlation_id(request),
+            allow_external=allow_external,
+            public_visitor=True,
+        )
     disc = result.discovery
     state_value, route, ext_status = disc.state.value, disc.search_route, disc.external_search_status
     disclosure, matches = disc.disclosure_text, disc.internal_matches

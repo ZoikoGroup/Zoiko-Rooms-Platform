@@ -6,6 +6,7 @@ import { CARD_ACTION_CLASS, ExternalRoomCard } from "@/components/user/ExternalR
 import {
   checkInterestLocation,
   listInterests,
+  recheckInterestWithSource,
   lookUpInterestOwner,
   markUnreachable,
   ownerStatusText,
@@ -104,8 +105,27 @@ const AVAILABILITY_STYLE: Record<AvailabilityAnswer["state"], string> = {
 };
 
 /** Whether the room is available for rent. An "active" source listing is only an advert; only the owner can confirm. */
-function AvailabilityLine({ entry }: { entry: InterestEntry }) {
-  const a = entry.availability;
+function AvailabilityLine({ entry, info, onInfo, onChanged }: {
+  entry: InterestEntry; info: OwnerLookupInfo; onInfo: (i: OwnerLookupInfo) => void; onChanged: () => void;
+}) {
+  const [shown, setShown] = useState<{ answer: AvailabilityAnswer; note: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const a = shown?.answer ?? entry.availability;
+  async function recheck() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await recheckInterestWithSource(entry.key);
+      setShown({ answer: r.recheck.availability, note: r.recheck.text });
+      onInfo(r.info);
+      if (r.recheck.status === "INACTIVE" || r.recheck.status === "NOT_FOUND" || r.recheck.status === "ACTIVE") onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60" aria-label="Availability">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -113,6 +133,26 @@ function AvailabilityLine({ entry }: { entry: InterestEntry }) {
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${AVAILABILITY_STYLE[a.state]}`}>{AVAILABILITY_LABEL[a.state]}</span>
       </div>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{a.text}</p>
+      {shown && <p role="status" className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-200">{shown.note}</p>}
+      {a.state !== "UNAVAILABLE" && (
+        <button
+          type="button"
+          onClick={recheck}
+          disabled={busy || !entry.room.sourceId || entry.room.sourceId !== "rentcast"}
+          title="Asks the source about this one room. Uses one request."
+          className="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-[#0E2F73] px-4 py-2 text-xs font-bold text-[#0E2F73] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-300 dark:text-blue-300 dark:hover:bg-slate-800"
+        >
+          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          Recheck with source (uses 1 request)
+        </button>
+      )}
+      {a.state !== "UNAVAILABLE" && (
+        <p className="mt-1 text-[11px] text-slate-500">
+          This can show a room has been taken down. It cannot confirm a room is available: only the owner can.
+          {info.enabled ? ` This month: ${info.used} of ${info.cap || "no limit"}.` : ""}
+        </p>
+      )}
+      {error && <p role="alert" className="mt-1 text-xs text-red-600">{error}</p>}
     </div>
   );
 }
@@ -583,7 +623,7 @@ function OpenedEntry({ entry, info, onInfo, onChanged }: {
         </dl>
       </div>
       <LocationLine entry={entry} onChanged={onChanged} />
-      <AvailabilityLine entry={entry} />
+      <AvailabilityLine entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} />
       <ContactNotice entry={entry} />
       <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
       <EmailInvite entry={entry} onChanged={onChanged} />
