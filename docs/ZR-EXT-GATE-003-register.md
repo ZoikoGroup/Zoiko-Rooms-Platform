@@ -73,3 +73,17 @@ A room whose source gave no lawful contact is `CONTACT_UNRESOLVED` (a valid end 
 - Renter wording: "We're checking this room with the advertiser"; the unreachable message invites widening the search.
 - The owner **letter by post** is not a default route: it stays blocked unless both the source registry and the market Legal pack allow `POST`.
 - Tests: `backend/tests/test_contact_resolution.py`, `src/components/admin/ExternalInterestsManager.test.tsx`.
+
+## Location-based room verification (ZR-EXT-DQ-001 SS4.1, SS7.1; G03, C18, C19)
+
+A geocode is a claim, not proof a room exists.
+
+- **Evidence, not a flag:** insert-only `external_location_evidence` (migration `0078`). `GEOCODE_EXACT` and `GEOCODE_FUZZY` are kept apart; provider-linked proofs are `LISTING_AUTHORITY_DOCUMENT`, `AUTHENTICATED_VIEWING`, `GEOTAGGED_CAPTURE`, `PROVIDER_ROOM_LINK` (only a hash of the reference is stored).
+- **Property corroborated (`CORROBORATED`)** only with an EXACT geocode pass AND at least one provider-linked proof. A geocode alone is `GEOCODED_ONLY` (`LOCATION_UNCONFIRMED`). A failing (`FAILED`) or conflicting (`DISPUTED`) item wins. A verified provider no longer implies a corroborated property.
+- **Checks:** not found, house-number or country mismatch, ambiguous result, street-level or postal-centroid only (never a pass), missing unit in a multi-unit building (C19, no quota spent), impossible coordinates, and the source's own coordinates more than `EXTERNAL_LOCATION_OUTLIER_METERS` (default 500) from the geocode (C18). An unreachable geocoder is inconclusive, never a pass.
+- **Privacy:** the verified private point is stored encrypted and never returned; the public gets only the approximate location.
+- **One building, one place:** candidates with the same canonical building key whose verified points are far apart are reported as a conflict, never silently merged.
+- **Operator API** (token + actor + idempotency key): `/internal/v1/external-candidates/{id}/location[/geocode|/evidence]`, `/location-summary` (counts by state for the G03 sample). A geocode uses map quota, so it runs only when asked.
+- Admin trust view (`/api/admin/external-search/opportunities/{id}/trust`) now carries the location state and `exactLocationClaimAllowed` (true only when corroborated).
+
+Still needs people or real data: collecting the provider-linked proofs, and the labelled 98% room-precision sample.

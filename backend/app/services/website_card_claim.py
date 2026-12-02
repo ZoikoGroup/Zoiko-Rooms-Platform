@@ -58,6 +58,7 @@ def claim_sealed(
                     "year_built": cand.year_built, "days_on_market": cand.days_on_market,
                     "image_urls": [u for u in (cand.image_urls or ()) if str(u).startswith("https://")][:6],
                     "currency": cand.currency, "country": cand.country,
+                    "source_latitude": getattr(cand, "latitude", None), "source_longitude": getattr(cand, "longitude", None),
                 }.items() if v not in (None, [], ())
             } or None
     emit(

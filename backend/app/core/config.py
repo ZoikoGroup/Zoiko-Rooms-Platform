@@ -376,6 +376,9 @@ class Settings(BaseSettings):
     # market and capability exists (default DENY). Off keeps today's behaviour (the source registry and the
     # kill switches alone decide) so nothing disappears before certifications are recorded; turn it on at go-live.
     external_require_certification: bool = False
+    # ZR-EXT-DQ-001 SS7.1: a source's own coordinates and the address geocode may differ by this much before the
+    # candidate's location is flagged CONFLICT (a proposed default, to be tuned per market).
+    external_location_outlier_meters: int = 500
     # ZR-EXT-DQ-001 SS8.1: a provider's "this room is available" confirmation is only good for this long
     # (a proposed default, tuned from measured false-availability). After it, availability is "not confirmed".
     external_availability_confirmation_ttl_seconds: int = 1800

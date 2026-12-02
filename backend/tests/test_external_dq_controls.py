@@ -114,7 +114,9 @@ def test_room_with_rights_is_public_unverified_never_verified(monkeypatch):
 
 def test_verified_partner_needs_property_and_authority(monkeypatch):
     monkeypatch.setattr(settings, "rentcast_public_external_cards_enabled", True)
-    d = describe(_opp(verification_status="VERIFIED_AUTHORITY"), _rule(), NOW)
+    # A verified provider does not verify the property (ZR-EXT-DQ-001 SS4.1): property evidence is separate.
+    assert describe(_opp(verification_status="VERIFIED_AUTHORITY"), _rule(), NOW)["displayState"] == "PUBLIC_UNVERIFIED"
+    d = describe(_opp(verification_status="VERIFIED_AUTHORITY"), _rule(), NOW, location_state="CORROBORATED")
     assert d["displayState"] == "VERIFIED_PARTNER"
     assert d["availability"] == "SOURCE_ADVERTISED"          # authority never implies availability
     d2 = describe(_opp(verification_status="VERIFIED_IDENTITY"), _rule(), NOW)

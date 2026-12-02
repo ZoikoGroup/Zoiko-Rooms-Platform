@@ -32,6 +32,7 @@ from app.api.routes import (
     external_discovery_jobs,
     source_reconcile,
     provider_certifications,
+    external_location,
     finance,
     guests,
     handoffs,
@@ -253,6 +254,7 @@ app.include_router(source_events.router)
 app.include_router(external_discovery_jobs.router)
 app.include_router(source_reconcile.router)
 app.include_router(provider_certifications.router)
+app.include_router(external_location.router)
 app.include_router(external_release.user_router)
 
 

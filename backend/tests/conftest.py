@@ -81,6 +81,8 @@ def _isolate_from_real_provider_credentials(monkeypatch):
     monkeypatch.setattr(settings, "rentcast_monthly_request_cap", 0)  # tests must never write the usage file
     for key in ("rentcast_api_key", "domain_api_key", "trademe_consumer_key", "trademe_consumer_secret"):
         monkeypatch.setattr(settings, key, "")
+    # A developer's .env may switch RentCast public cards on to try the site; the suite tests the code default (off).
+    monkeypatch.setattr(settings, "rentcast_public_external_cards_enabled", False)
 
 
 @pytest.fixture(autouse=True)

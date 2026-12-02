@@ -230,15 +230,20 @@ def opportunity_trust_state(opportunity_id: int, db: Session = Depends(get_db)) 
     opp = db.get(ExternalOpportunity, opportunity_id)
     if opp is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Opportunity not found")
-    out = describe(opp, registry.get(opp.source_id))
+    from app.services import external_location_verification as locv
+
+    loc_state, loc_reasons = locv.location_state(db, opp)
+    out = describe(opp, registry.get(opp.source_id), location_state=loc_state)
+    out["location"] = locv.describe_location(db, opp)  # state, reasons, public precision; never the private point
+    out["crossListingConflicts"] = len(locv.cross_listing_conflicts(db, opp))
     from app.services.external_location_quality import assess_location
 
     # The exact address stays server-side: only the quality verdict leaves.
     exact = decrypt_contact(opp.exact_address_encrypted) if opp.exact_address_encrypted else None
     loc = assess_location(exact)
     out["locationEvidence"] = loc.state
-    out["exactLocationClaimAllowed"] = False  # geocoding is never proof of existence (SS7.1)
-    out["reasonCodes"] = [*out["reasonCodes"], *loc.reasons]
+    out["exactLocationClaimAllowed"] = loc_state == "CORROBORATED"  # a geocode alone is never proof (SS7.1)
+    out["reasonCodes"] = [*dict.fromkeys([*out["reasonCodes"], *loc.reasons, *loc_reasons])]
     return out
 
 

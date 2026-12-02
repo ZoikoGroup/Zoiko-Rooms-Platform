@@ -102,7 +102,7 @@ def rights_state(rule: Any, now: datetime) -> RightsState:
     return RightsState.RESTRICTED
 
 
-def describe(opp: Any, rule: Any, now: datetime | None = None) -> dict[str, Any]:
+def describe(opp: Any, rule: Any, now: datetime | None = None, *, location_state: str | None = None) -> dict[str, Any]:
     """The SS10.3 candidate view. Explicit about every missing or unknown claim; ``bookable`` is always False."""
     now = now or datetime.now(timezone.utc)
     kind = inventory_kind(getattr(opp, "inventory_scope", None))
@@ -110,11 +110,16 @@ def describe(opp: Any, rule: Any, now: datetime | None = None) -> dict[str, Any]
     verification = str(getattr(opp, "verification_status", "") or "")
     blocked = getattr(opp, "status", None) == "BLOCKED"
 
-    prop = (
-        PropertyState.CORROBORATED
-        if verification in ("VERIFIED_PROPERTY", "VERIFIED_AUTHORITY")
-        else PropertyState.UNREVIEWED
-    )
+    # ZR-EXT-DQ-001 SS4.1: the property is corroborated by location evidence (an exact geocode AND a provider-linked
+    # proof), or by an explicit VERIFIED_PROPERTY decision. A verified provider does NOT make the property verified.
+    if location_state == "DISPUTED":
+        prop = PropertyState.DISPUTED
+    elif location_state == "FAILED":
+        prop = PropertyState.FAILED
+    elif location_state == "CORROBORATED" or verification == "VERIFIED_PROPERTY":
+        prop = PropertyState.CORROBORATED
+    else:
+        prop = PropertyState.UNREVIEWED
     if verification == "VERIFIED_AUTHORITY":
         authority = AuthorityState.VERIFIED
     elif verification == "VERIFICATION_IN_PROGRESS":
@@ -191,6 +196,7 @@ def describe(opp: Any, rule: Any, now: datetime | None = None) -> dict[str, Any]
         "sourceAdvertisedStatus": listing_status or "UNKNOWN",
         "rights": rights.value,
         "propertyEvidence": prop.value,
+        "locationState": location_state or "UNREVIEWED",
         "authorityEvidence": authority.value,
         "contactability": contact.value,
         "availability": availability.value,

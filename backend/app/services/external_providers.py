@@ -62,6 +62,9 @@ class ExternalCandidate:
     year_built: int | None = None
     days_on_market: int | None = None
     image_urls: tuple[str, ...] = ()
+    # The source's own coordinates: a claim, used only to cross-check a geocode (ZR-EXT-DQ-001 SS7.1).
+    latitude: float | None = None
+    longitude: float | None = None
     # Set only on a room reused from the database cache: when its source was really asked.
     fetched_at: str | None = None
 
@@ -207,6 +210,8 @@ class RentCastProvider:
                     square_feet=_whole(row.get("squareFootage")),
                     year_built=_whole(row.get("yearBuilt")),
                     days_on_market=_whole(row.get("daysOnMarket")),
+                    latitude=_coordinate(row.get("latitude")),
+                    longitude=_coordinate(row.get("longitude")),
                     # RentCast sends no photos; a hand-entered row may list https image links.
                     image_urls=tuple(
                         u for u in (row.get("photoUrls") or []) if isinstance(u, str) and u.startswith("https://")
@@ -372,6 +377,10 @@ PROVIDERS: dict[str, ListingProvider] = {
 # Per-process result cache: (source_id, city) -> (expires_at, candidates).
 # Bounded by the source's registry cache_ttl_seconds (Section 6.3 refresh/expire).
 _cache: dict[tuple[str, str], tuple[float, list[ExternalCandidate]]] = {}
+
+
+def _coordinate(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def monthly_cap(source_id: str) -> int:
