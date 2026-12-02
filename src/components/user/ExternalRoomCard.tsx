@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Clock, ImageOff, MapPin, ShieldAlert } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { convertAmount } from "@/lib/find-a-room-search";
 import type { WebsiteRoomDetails } from "@/lib/website-external-search";
 
 /**
@@ -58,6 +59,30 @@ export function priceAmount(card: Pick<RoomCardData, "rentMonthly" | "currency" 
   return `${card.rentIsFrom ? "From " : ""}${amount}`;
 }
 
+/** The price as the visitor should read it. A room advertised in another currency (a US room seen from India) is
+ *  shown in the visitor's own currency at the indicative exchange rates, with the advertised amount kept beside it,
+ *  so a ₹ budget and a $ rent are never compared by eye. With no rate, or no visitor currency, the advertised amount
+ *  is shown as it is. */
+export function priceView(
+  card: Pick<RoomCardData, "rentMonthly" | "currency" | "rentIsFrom">,
+  displayCurrency?: string | null,
+  rates?: Record<string, number> | null,
+): { main: string | null; advertised: string | null } {
+  const original = priceAmount(card);
+  if (!original || card.rentMonthly == null || !displayCurrency || !card.currency || card.currency === displayCurrency) {
+    return { main: original, advertised: null };
+  }
+  const converted = convertAmount(card.rentMonthly, card.currency, displayCurrency, rates);
+  if (converted == null) return { main: original, advertised: null };
+  let shown: string;
+  try {
+    shown = formatCurrency(Math.round(converted), displayCurrency);
+  } catch {
+    return { main: original, advertised: null };
+  }
+  return { main: `${card.rentIsFrom ? "From " : ""}≈ ${shown}`, advertised: original };
+}
+
 function factsOf(card: RoomCardData): string[] {
   const d = card.roomDetails;
   if (!d) return [];
@@ -76,6 +101,8 @@ export function ExternalRoomCard({
   action,
   details,
   disabledAction = false,
+  displayCurrency,
+  rates,
 }: {
   card: RoomCardData;
   /** The one call to action along the bottom (a button). */
@@ -83,10 +110,15 @@ export function ExternalRoomCard({
   /** Extra content under the card body (the admin screen puts what we hold about the room here). */
   details?: ReactNode;
   disabledAction?: boolean;
+  /** The visitor's currency: a room advertised in another currency is shown converted to it (indicative rates). */
+  displayCurrency?: string | null;
+  /** Indicative exchange rates (USD per unit), the same table the Find a Room filters use. */
+  rates?: Record<string, number> | null;
 }) {
   const photo = card.roomDetails?.photos[0];
   const facts = factsOf(card);
-  const amount = priceAmount(card);
+  const price = priceView(card, displayCurrency, rates);
+  const amount = price.main;
   const title = cardTitle(card);
   const place = [card.locationCity, card.locationRegion, card.locationCountry].filter(Boolean).join(", ");
 
@@ -168,7 +200,12 @@ export function ExternalRoomCard({
             {amount ? (
               <>
                 <p className="font-heading text-lg font-extrabold text-[#0E2F73] dark:text-white">{amount}</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">/ month</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  / month{price.advertised ? ` · advertised at ${price.advertised}` : ""}
+                </p>
+                {price.advertised && (
+                  <p className="text-[10px] text-slate-400 dark:text-slate-500">Converted at indicative rates</p>
+                )}
               </>
             ) : (
               <p className="text-xs font-semibold text-slate-500">Price not given</p>

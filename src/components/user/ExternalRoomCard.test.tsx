@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { ExternalRoomCard, cardTitle, priceAmount, type RoomCardData } from "@/components/user/ExternalRoomCard";
+import { ExternalRoomCard, cardTitle, priceAmount, priceView, type RoomCardData } from "@/components/user/ExternalRoomCard";
 
 const CARD: RoomCardData = {
   locationCity: "Dallas", locationRegion: "TX", locationCountry: "US", rentMonthly: 2020, rentIsFrom: false,
@@ -61,5 +61,40 @@ describe("ExternalRoomCard", () => {
     expect(cardTitle({ roomType: null, locationCity: null, locationRegion: null })).toBe("Room");
     expect(priceAmount({ rentMonthly: 700, currency: "GBP", rentIsFrom: true })).toBe("From £700");
     expect(priceAmount({ rentMonthly: null, currency: "GBP", rentIsFrom: false })).toBeNull();
+  });
+});
+
+describe("price in the visitor's currency", () => {
+  const RATES = { USD: 1, INR: 0.012, GBP: 1.25 }; // USD per unit, as the Find a Room filters use
+
+  it("shows a US room in rupees for a visitor in India, keeping the advertised dollars beside it", () => {
+    const v = priceView({ ...CARD, rentMonthly: 1500 }, "INR", RATES);
+    expect(v.main).toBe("≈ ₹1,25,000");
+    expect(v.advertised).toBe("$1,500");
+  });
+
+  it("shows the advertised amount as it is when the currency matches, nothing is chosen, or there is no rate", () => {
+    expect(priceView(CARD, "USD", RATES)).toEqual({ main: "$2,020", advertised: null });
+    expect(priceView(CARD, null, RATES)).toEqual({ main: "$2,020", advertised: null });
+    expect(priceView(CARD, "INR", null)).toEqual({ main: "$2,020", advertised: null });
+    expect(priceView(CARD, "XYZ", RATES)).toEqual({ main: "$2,020", advertised: null });
+  });
+
+  it("keeps 'From' and never converts a room with no price", () => {
+    expect(priceView({ ...CARD, rentIsFrom: true, rentMonthly: 1500 }, "INR", RATES).main).toBe("From ≈ ₹1,25,000");
+    expect(priceView({ ...CARD, rentMonthly: null }, "INR", RATES)).toEqual({ main: null, advertised: null });
+  });
+
+  it("renders the converted price with the advertised amount and says the rates are indicative", () => {
+    render(<ExternalRoomCard card={{ ...CARD, rentMonthly: 1500 }} action={null} displayCurrency="INR" rates={RATES} />);
+    expect(screen.getByText("≈ ₹1,25,000")).toBeInTheDocument();
+    expect(screen.getByText(/advertised at \$1,500/)).toBeInTheDocument();
+    expect(screen.getByText("Converted at indicative rates")).toBeInTheDocument();
+  });
+
+  it("is unchanged where no display currency is given (the admin page)", () => {
+    render(<ExternalRoomCard card={CARD} action={null} />);
+    expect(screen.getByText("$2,020")).toBeInTheDocument();
+    expect(screen.queryByText("Converted at indicative rates")).toBeNull();
   });
 });

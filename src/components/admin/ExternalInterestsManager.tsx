@@ -133,7 +133,9 @@ function AvailabilityLine({ entry, info, onInfo, onChanged }: {
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${AVAILABILITY_STYLE[a.state]}`}>{AVAILABILITY_LABEL[a.state]}</span>
       </div>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{a.text}</p>
-      {shown && <p role="status" className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-200">{shown.note}</p>}
+      {shown && shown.note !== a.text && (
+        <p role="status" className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-200">{shown.note}</p>
+      )}
       {a.state !== "UNAVAILABLE" && (
         <button
           type="button"
@@ -158,7 +160,7 @@ function AvailabilityLine({ entry, info, onInfo, onChanged }: {
 }
 
 /** Whether the room's location is genuine, in plain words, with a button to run the map check. */
-function LocationLine({ entry, onChanged }: { entry: InterestEntry; onChanged: () => void }) {
+function LocationLine({ entry, onChanged, onAnswer }: { entry: InterestEntry; onChanged: () => void; onAnswer: (a: LocationAnswer) => void }) {
   const [answer, setAnswer] = useState<LocationAnswer>(entry.location);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -166,7 +168,9 @@ function LocationLine({ entry, onChanged }: { entry: InterestEntry; onChanged: (
     setBusy(true);
     setError("");
     try {
-      setAnswer(await checkInterestLocation(entry.key));
+      const result = await checkInterestLocation(entry.key);
+      setAnswer(result);
+      onAnswer(result); // the badge on the row follows, even when the answer could not be saved
       onChanged(); // refresh the list so the badge on the row shows the new answer
     } catch (err) {
       setError((err as Error).message);
@@ -540,8 +544,9 @@ function UnreachableBlock({ entry, onChanged }: { entry: InterestEntry; onChange
     <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Cannot be reached">
       <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">If nobody can be reached about this room</p>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-        Don&apos;t leave the customer waiting. Tell them we couldn&apos;t reach the advertiser, that nothing about them was
-        shared, and where to find other rooms. Nothing is sent to anyone else.
+        Don&apos;t leave the customer waiting. Tell them we don&apos;t have contact details for the owner yet (or that the
+        room is no longer available), that nothing about them was shared, and where to find other rooms. Nothing is sent
+        to anyone else.
       </p>
       {blocked.length > 0 && (
         <p className="mt-1 text-xs text-slate-500" aria-label="Why this cannot be marked">
@@ -589,8 +594,9 @@ function UnreachableBlock({ entry, onChanged }: { entry: InterestEntry; onChange
 }
 /** The opened entry: what we hold about the room (free to read), the owner (looked up only when the admin clicks the
  *  button: one request), and the two ways to invite the owner. */
-function OpenedEntry({ entry, info, onInfo, onChanged }: {
+function OpenedEntry({ entry, info, onInfo, onChanged, onLocation }: {
   entry: InterestEntry; info: OwnerLookupInfo; onInfo: (i: OwnerLookupInfo) => void; onChanged: () => void;
+  onLocation: (a: LocationAnswer) => void;
 }) {
   const [looking, setLooking] = useState(false);
   const [status, setStatus] = useState("");
@@ -622,7 +628,7 @@ function OpenedEntry({ entry, info, onInfo, onChanged }: {
           <Field label="Source link" value={room.sourceUrl} />
         </dl>
       </div>
-      <LocationLine entry={entry} onChanged={onChanged} />
+      <LocationLine entry={entry} onChanged={onChanged} onAnswer={onLocation} />
       <AvailabilityLine entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} />
       <ContactNotice entry={entry} />
       <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
@@ -636,6 +642,8 @@ function InterestRow({ entry, info, onInfo, onChanged }: {
   entry: InterestEntry; info: OwnerLookupInfo; onInfo: (i: OwnerLookupInfo) => void; onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [locationNow, setLocationNow] = useState<LocationAnswer | null>(null);
+  const location = locationNow ?? entry.location;
   const c = entry.customer;
   const sent = entry.invitation && entry.invitation.status !== "FAILED";
   return (
@@ -666,8 +674,8 @@ function InterestRow({ entry, info, onInfo, onChanged }: {
               <p className="mt-1 text-[11px] text-slate-500">{entry.createdAt.slice(0, 16).replace("T", " ")} UTC</p>
             </div>
             <p className="mt-2">
-              <span aria-label="Location verdict" className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${LOCATION_STYLE[entry.location.verdict]}`}>
-                {LOCATION_LABEL[entry.location.verdict]}
+              <span aria-label="Location verdict" className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${LOCATION_STYLE[location.verdict]}`}>
+                {LOCATION_LABEL[location.verdict]}
               </span>
             </p>
             {entry.outcome && (
@@ -681,7 +689,7 @@ function InterestRow({ entry, info, onInfo, onChanged }: {
                 {entry.invitation!.sentAt.slice(0, 10)}
               </p>
             )}
-            {open && <OpenedEntry entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} />}
+            {open && <OpenedEntry entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} onLocation={setLocationNow} />}
           </>
         }
       />

@@ -93,7 +93,7 @@ def test_a_map_service_that_is_down_is_cannot_confirm_never_genuine(client, db_s
     monkeypatch.setattr(locv, "_default_geocoder", down)
     _, opp = _signed_up(db_session)
     res = client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}, cookies=_ck(db_session)).json()["location"]
-    assert res["verdict"] == "CANNOT_CONFIRM" and "could not be reached" in res["text"]
+    assert res["verdict"] == "CANNOT_CONFIRM" and "could not be used right now" in res["text"]
 
 
 def test_the_location_check_is_admin_only_and_leaks_no_address(client, db_session, monkeypatch):

@@ -394,6 +394,8 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
               <li key={card.handle}>
                 <ExternalRoomCard
                   card={card}
+                  displayCurrency={filters?.priceCurrency || null}
+                  rates={filters?.rates ?? null}
                   action={
                     <button
                       type="button"

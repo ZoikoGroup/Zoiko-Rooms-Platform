@@ -144,13 +144,20 @@ def test_an_active_listing_is_reported_active_with_its_dates(_rc):
     res = rc.fetch_status("2005-Arborside-Dr,-Austin,-TX-78754", client=_client(200, body, calls))
     assert res.status == rc.ACTIVE and res.request_made and res.last_seen_at.date().isoformat() == "2026-12-01"
     assert res.days_on_market == 12 and not res.gone
-    assert calls == ["https://api.rentcast.io/v1/listings/rental/long-term/2005-Arborside-Dr%2C-Austin%2C-TX-78754"]
+    # the id is sent as the source writes it, commas included (a percent-encoded comma is not recognised: it caused a false 404)
+    assert calls == ["https://api.rentcast.io/v1/listings/rental/long-term/2005-Arborside-Dr,-Austin,-TX-78754"]
 
 
-def test_an_inactive_listing_or_a_404_is_gone(_rc):
+def test_only_an_inactive_listing_is_gone_a_404_is_not(_rc):
     inactive = rc.fetch_status("L1", client=_client(200, {"status": "Inactive", "removedDate": "2026-11-20T00:00:00.000Z"}))
     assert inactive.status == rc.INACTIVE and inactive.gone and inactive.removed_at.date().isoformat() == "2026-11-20"
-    assert rc.fetch_status("L1", client=_client(404)).status == rc.NOT_FOUND
+    unknown = rc.fetch_status("L1", client=_client(404))
+    assert unknown.status == rc.NOT_FOUND and not unknown.gone  # an unrecognised id says nothing about the room
+
+
+def test_ids_with_awkward_characters_are_encoded_but_commas_are_not():
+    assert rc._item_url("3034-N-33rd-Pl,-Phoenix,-AZ-85018").endswith("/3034-N-33rd-Pl,-Phoenix,-AZ-85018")
+    assert rc._item_url("a b/c#d").endswith("/a%20b%2Fc%23d")
 
 
 def test_a_bad_answer_or_server_error_changes_nothing(_rc):
@@ -208,13 +215,23 @@ def test_an_active_answer_refreshes_last_seen_and_confirms_nothing(client, db_se
     assert "last saw it active on 2026-12-01" in res["availability"]["text"] and "owner still has to confirm" in res["text"]
 
 
-def test_a_signed_out_customers_room_is_purged_from_the_stored_search_when_gone_and_the_answer_is_not_saved(client, db_session, monkeypatch, _rc):
-    monkeypatch.setattr(rc, "fetch_status", lambda external_id, **kw: rc.RecheckResult(rc.NOT_FOUND, request_made=True))
+def test_a_signed_out_customers_room_is_purged_from_the_stored_search_when_the_source_withdrew_it(client, db_session, monkeypatch, _rc):
+    monkeypatch.setattr(rc, "fetch_status", lambda external_id, **kw: rc.RecheckResult(rc.INACTIVE, request_made=True))
     _pending(db_session, "lead@example.test", i=4)
     ck = _ck(db_session)
     key = next(i["key"] for i in client.get(BASE, cookies=ck).json()["interests"] if i["stage"] == "WAITING_SIGNUP")
     res = client.post(f"{BASE}/{key}/source-recheck", json={"confirm": True}, cookies=ck).json()["recheck"]
-    assert res["status"] == "NOT_FOUND" and res["saved"] is False and res["availability"]["state"] == "UNAVAILABLE"
+    assert res["status"] == "INACTIVE" and res["saved"] is False and res["availability"]["state"] == "UNAVAILABLE"
+
+
+def test_a_source_that_does_not_recognise_the_id_changes_nothing_and_takes_nothing_down(client, db_session, monkeypatch, _rc):
+    monkeypatch.setattr(rc, "fetch_status", lambda external_id, **kw: rc.RecheckResult(rc.NOT_FOUND, request_made=True))
+    _, opp = _signed_up(db_session)
+    ck = _ck(db_session)
+    res = client.post(f"{BASE}/opp-{opp.id}/source-recheck", json={"confirm": True}, cookies=ck).json()["recheck"]
+    assert res["status"] == "NOT_FOUND" and "nothing was changed" in res["text"] and res["availability"]["state"] == "ADVERTISED"
+    db_session.refresh(opp)
+    assert opp.listing_status != "INACTIVE" and opp.status != "BLOCKED"
 
 
 def test_the_recheck_is_admin_only(client, db_session):

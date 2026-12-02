@@ -511,7 +511,7 @@ _REASON_TEXT = {
     "POSTAL_CENTROID": "the map could only place it at the middle of the area",
     "STREET_LEVEL_ONLY": "the map could only place it on the street, not the building",
     "GEOCODE_AMBIGUOUS": "the map found more than one possible match",
-    "GEOCODER_UNAVAILABLE": "the map service could not be reached",
+    "GEOCODER_UNAVAILABLE": "the map service could not be used right now: it is unreachable, or its key, billing or enabled APIs are refusing the request (check the Google Maps settings)",
     "GEOCODER_ERROR": "the map service returned an error",
 }
 
@@ -585,7 +585,7 @@ def check_location(db: Session, interest: Interest, *, actor: str) -> dict[str, 
 _RECHECK_TEXT = {
     "ACTIVE": "The source still lists this room as active. That only means it has not been removed: the owner still has to confirm it is available.",
     "INACTIVE": "The source has removed this listing, so the room is no longer available. It has been taken down.",
-    "NOT_FOUND": "The source no longer has this listing, so the room is no longer available. It has been taken down.",
+    "NOT_FOUND": "The source did not recognise this listing, so nothing is known about it and nothing was changed. (A removed listing normally still shows as inactive.)",
     "DISABLED": "Checking with the source is switched off.",
     "NOT_CONFIGURED": "No source key is set, so nothing was checked.",
     "NOT_ALLOWED": "The source rights do not allow this check right now, so nothing was checked.",
