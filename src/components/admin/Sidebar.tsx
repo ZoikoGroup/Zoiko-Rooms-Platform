@@ -97,7 +97,7 @@ export function Sidebar({
 
         <div className="relative flex items-center justify-between px-5 py-5">
           <div className={cn(collapsed && "lg:hidden")}>
-            <Logo variant="light" imgClassName="h-8 w-auto object-contain" />
+            <Logo adminBranding variant="light" imgClassName="h-8 w-auto object-contain" />
           </div>
           {collapsed && (
             <span className="mx-auto hidden h-9 w-9 items-center justify-center rounded-xl bg-primary-700 font-heading text-sm font-extrabold text-white lg:flex">

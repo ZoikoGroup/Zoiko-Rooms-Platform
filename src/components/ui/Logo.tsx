@@ -13,13 +13,19 @@ interface LogoProps {
   variant?: "dark" | "light";
   className?: string;
   imgClassName?: string;
+  /**
+   * Load the custom logo set in admin settings. Only for admin pages: the branding
+   * endpoint needs an admin sign-in, so customer pages (and the Android app) would
+   * just get a 401 on every page and show the default logo anyway.
+   */
+  adminBranding?: boolean;
 }
 
-export function Logo({ src, href = "/", className, imgClassName }: LogoProps) {
+export function Logo({ src, href = "/", className, imgClassName, adminBranding = false }: LogoProps) {
   const [storedLogo, setStoredLogo] = useState("");
 
   useEffect(() => {
-    if (src) return;
+    if (src || !adminBranding) return;
 
     function fetchLogo() {
       apiClientFetch<{ logoUrl: string }>("/api/settings/branding")
@@ -30,7 +36,7 @@ export function Logo({ src, href = "/", className, imgClassName }: LogoProps) {
     fetchLogo();
     window.addEventListener(LOGO_UPDATED_EVENT, fetchLogo);
     return () => window.removeEventListener(LOGO_UPDATED_EVENT, fetchLogo);
-  }, [src]);
+  }, [src, adminBranding]);
 
   const resolvedSrc = src || storedLogo || DEFAULT_LOGO;
 

@@ -1785,6 +1785,18 @@ export function closeAccount(password: string, reason: string): Promise<{ ok: bo
   });
 }
 
+/**
+ * Permanently erases the account's personal data (App Store / Google Play requirement).
+ * Records the law or other people depend on are kept without the person's name or contact
+ * details; `retained` lists them so the page can say so.
+ */
+export function deleteAccount(password: string, reason: string): Promise<{ ok: boolean; retained: string[] }> {
+  return apiClientFetch<{ ok: boolean; retained: string[] }>("/api/users/account/delete", {
+    method: "POST",
+    body: JSON.stringify({ password, reason }),
+  });
+}
+
 /** Both sides agreeing to move in although a dispute on the occupancy is open. */
 export function hostProceedDespiteDispute(occupancyId: number): Promise<unknown> {
   return apiClientFetch(`/api/users/hosting/occupancies/${occupancyId}/proceed-despite-dispute`, { method: "POST" });
