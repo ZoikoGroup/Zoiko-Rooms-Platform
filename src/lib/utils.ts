@@ -34,6 +34,17 @@ export function formatCurrency(amount: number, currency: string = "USD") {
   }).format(amount);
 }
 
+/** The symbol for a currency ("£", "₹", "$"), or the code itself when the browser knows no symbol. Used where a form
+ *  label must name the money a person is typing in, so it follows the property's currency, never a fixed one. */
+export function currencySymbol(currency: string): string {
+  try {
+    const parts = new Intl.NumberFormat(CURRENCY_LOCALES[currency] ?? "en-US", { style: "currency", currency }).formatToParts(0);
+    return parts.find((p) => p.type === "currency")?.value ?? currency;
+  } catch {
+    return currency;
+  }
+}
+
 /** ZR-PAY-002's own examples show two-decimal amounts (£850.00, £24.99) --
  *  formatCurrency's maximumFractionDigits: 0 would round those away, so this
  *  is a separate helper for the Listing Fee / rental payment screens rather

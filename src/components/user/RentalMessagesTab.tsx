@@ -21,9 +21,10 @@ interface Thread {
   send: (body: string) => ReturnType<typeof sendSubletMessage>;
 }
 
-/** My Rentals -> Messages: the private thread with the host for this tenancy. The renter and the person they
- *  sublet to each talk to the host only -- never to each other. A subtenant never applied for the room, so the
- *  host thread is keyed on the tenancy's own application. */
+/** My Rentals -> Messages: the private thread with the host for this tenancy and, on a sublet, the thread with the
+ *  renter who sublet the room (ZR-55). The host's thread and the renter's thread are separate: each side of one
+ *  never sees the other. A subtenant never applied for the room, so the host thread is keyed on the tenancy's own
+ *  application, or on the sublet itself when they took the room over through it. */
 export function RentalMessagesTab({
   occupancy,
 }: {
@@ -52,6 +53,18 @@ export function RentalMessagesTab({
         emptyText: "No messages yet. Ask the host anything about this rental.",
         load: () => listRenterApplicationMessages(applicationId),
         send: (body) => sendRenterApplicationMessage(applicationId, body),
+      });
+    }
+    // A subtenant can also write to the renter they got the room from: the peer thread on that sublet request.
+    if (subletFromId) {
+      const who = occupancy.subletFromRenterName || "the renter who sublet to you";
+      out.push({
+        key: "renter",
+        label: occupancy.subletFromRenterName ? `Renter · ${occupancy.subletFromRenterName}` : "Renter",
+        placeholder: `Message ${who}…`,
+        emptyText: `No messages yet. You can reach ${who} about this sublet here.`,
+        load: () => listSubletMessages(subletFromId),
+        send: (body) => sendSubletMessage(subletFromId, body),
       });
     }
     return out;

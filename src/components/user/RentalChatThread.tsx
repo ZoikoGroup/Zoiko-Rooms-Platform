@@ -92,6 +92,7 @@ export function RentalChatThread({
       <div className="flex items-center gap-2">
         <input
           type="text"
+          data-chat-input
           value={input}
           maxLength={2000}
           placeholder={placeholder}

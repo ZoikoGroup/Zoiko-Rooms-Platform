@@ -20,7 +20,8 @@ import {
 } from "@/lib/user-api";
 import { SubletPaymentsPanel } from "@/components/user/SubletPaymentsPanel";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
-import { formatDate } from "@/lib/utils";
+import { currencySymbol, formatCurrency, formatDate } from "@/lib/utils";
+import { SubletChatThread } from "@/components/user/RentalMessagesTab";
 
 function safeFormatDate(date?: string | null): string {
   if (!date) return "—";
@@ -258,6 +259,10 @@ export function SubletRequestsList() {
     occupancies.forEach((occ) => map.set(occ.id, occ));
     return map;
   }, [occupancies]);
+
+  // The money of the tenancy being sublet: England is pounds, India rupees. Never a fixed currency (ZR-106).
+  const wizardOccupancy = occupancyMap.get(wizardRentalId ?? -1) ?? null;
+  const wizardCurrency = wizardOccupancy?.currency || null;
 
   // Selected request record
   const activeRequest = useMemo(
@@ -2508,7 +2513,7 @@ export function SubletRequestsList() {
 
         {/* Footnote */}
         <p className="text-xs sm:text-[13px] text-[#4A5878] px-1">
-          You request permission; your landlord/owner or their authorized agent decides. Zoiko Rooms routes and records the request — it doesn’t grant consent. Platform fee on sublet rent: ₹0.
+          You request permission; your landlord/owner or their authorized agent decides. Zoiko Rooms routes and records the request — it doesn’t grant consent. Platform fee on sublet rent: none.
         </p>
 
         {/* Empty State Reference Banner (shown when total requests count is 0) */}
@@ -2734,7 +2739,11 @@ export function SubletRequestsList() {
                         </div>
                         <div>
                           <span>Platform fee on sublet rent</span>
-                          <strong>₹0</strong>
+                          <strong>
+                            {occupancyMap.get(activeRequest.currentOccupancyId)?.currency
+                              ? formatCurrency(0, occupancyMap.get(activeRequest.currentOccupancyId)!.currency)
+                              : "None"}
+                          </strong>
                         </div>
                       </div>
                       <p className="muted small">
@@ -2915,13 +2924,26 @@ export function SubletRequestsList() {
                   </div>
                 )}
 
-                {/* MESSAGES TAB -- each person talks to the host only */}
+                {/* MESSAGES TAB -- the person named on the request, once it has been sent (ZR-55) */}
                 {drawerTab === "messages" && (
                   <div className="space-y-4">
-                    <p className="muted">
-                      Messages go to your host from My Rentals &rarr; Messages. The person you sublet to messages the host
-                      separately &mdash; you and they don&apos;t see each other&apos;s conversations.
-                    </p>
+                    {activeRequest.status !== "draft" && activeRequest.proposedRenterPartyId ? (
+                      <>
+                        <SubletChatThread
+                          subletRequestId={activeRequest.id}
+                          counterpartName={activeRequest.proposedRenterName || "the person you sublet to"}
+                        />
+                        <p className="muted small">
+                          This is your private conversation with the person you sublet to. Messages to your host go from
+                          My Rentals &rarr; Messages, and the host&apos;s conversations stay separate.
+                        </p>
+                      </>
+                    ) : (
+                      <p className="muted">
+                        Once the request is sent to the host and names the person you sublet to, you can message them here.
+                        Messages to your host go from My Rentals &rarr; Messages.
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -3517,14 +3539,16 @@ export function SubletRequestsList() {
                 <div className="space-y-3">
                   <div className="fgrid2">
                     <div className="field">
-                      <label htmlFor="f-rent">Proposed rent / month (₹)</label>
+                      <label htmlFor="f-rent">
+                        Proposed rent / month{wizardCurrency ? ` (${currencySymbol(wizardCurrency)})` : ""}
+                      </label>
                       <input
                         id="f-rent"
                         className="tinput"
                         inputMode="numeric"
                         value={wizardRent}
                         onChange={(e) => setWizardRent(e.target.value)}
-                        placeholder="e.g. 24000"
+                        placeholder={wizardOccupancy?.monthlyRent ? `e.g. ${Math.round(wizardOccupancy.monthlyRent)}` : "Amount per month"}
                       />
                     </div>
                     <div className="field">
@@ -3553,7 +3577,7 @@ export function SubletRequestsList() {
                     </div>
                   </div>
                   <p className="muted small">
-                    All terms are proposed until approved. Platform fee on sublet rent: ₹0.
+                    All terms are proposed until approved. Platform fee on sublet rent: {wizardCurrency ? formatCurrency(0, wizardCurrency) : "none"}.
                   </p>
                 </div>
               )}
@@ -3622,7 +3646,11 @@ export function SubletRequestsList() {
                     </div>
                     <div>
                       <span>Proposed rent</span>
-                      <strong>{wizardRent ? `₹${wizardRent} / month` : "Not specified"}</strong>
+                      <strong>
+                        {wizardRent
+                          ? `${wizardCurrency ? formatCurrency(Number(wizardRent.replace(/\D/g, "")), wizardCurrency) : wizardRent} / month`
+                          : "Not specified"}
+                      </strong>
                     </div>
                     <div>
                       <span>Proposed payee</span>
