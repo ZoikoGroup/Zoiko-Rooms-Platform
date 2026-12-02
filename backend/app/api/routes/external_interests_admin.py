@@ -65,6 +65,7 @@ def _view(db: Session, interest: svc.Interest) -> dict[str, Any]:
             "image_urls": [u for u in (room.get("image_urls") or []) if isinstance(u, str) and u.startswith("https://")][:6],
         },
         "owner": owner,
+        "location": svc.location_verdict(db, interest),
         "invitation": {"status": last.status, "sent_at": last.sent_at.isoformat()} if last else None,
         "email_invite": {"can_send": email.ok, "blocked_reasons": list(email.reasons), "to": room.contact if "@" in room.contact else None},
         "letter": {"can_prepare": not letter, "blocked_reasons": letter},
@@ -121,6 +122,24 @@ def look_up_owner(
         "status": result.status, "request_made": result.request_made, "reasons": list(result.reasons),
         "owner": svc.owner_state(db, interest), "owner_lookup": svc.lookup_info(),
     }
+
+
+@router.post("/{key}/location-check")
+def check_location(
+    key: str, payload: _ConfirmIn, request: Request,
+    admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Is this room's location genuine? Runs the map check now (one map request) and says so in plain words."""
+    if not payload.confirm:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Confirm that you want to run the map check (it uses one map request).")
+    interest = _interest_or_404(db, key)
+    result = svc.check_location(db, interest, actor=str(admin.email))
+    log_external_search_event(
+        db, action="external_interests.location_checked", resource_type="external_interest", resource_id=key,
+        correlation_id=get_correlation_id(request), reason=f"admin:{admin.id};verdict={result['verdict']}",
+    )
+    db.commit()
+    return {"location": result}
 
 
 @router.get("/{key}/invitation-preview")

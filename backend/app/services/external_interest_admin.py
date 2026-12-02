@@ -449,3 +449,86 @@ def mark_unreachable(
     )
     db.commit()
     return {"status": UNREACHABLE, "notified_at": now.isoformat(), "to": msg["to"]}
+
+
+# -- is the room's location genuine? (ZR-EXT-DQ-001 SS7.1) ----------------------------------------------------
+
+GENUINE, NOT_GENUINE, ADDRESS_FOUND, CANNOT_CONFIRM, NOT_CHECKED = (
+    "GENUINE", "NOT_GENUINE", "ADDRESS_FOUND", "CANNOT_CONFIRM", "NOT_CHECKED")
+
+_REASON_TEXT = {
+    "HOUSE_NUMBER_MISMATCH": "the house number does not match the map",
+    "COUNTRY_MISMATCH": "the address is in a different country from the market",
+    "GEOCODE_NOT_FOUND": "the address could not be found on the map",
+    "COORDINATE_MISMATCH": "the source's own coordinates are far from where the address is",
+    "COORDINATES_INVALID": "the source's coordinates are not valid",
+    "NO_ADDRESS": "the source gave no address",
+    "LOCATION_UNIT_AMBIGUOUS": "it is a building with many units and no unit is given",
+    "LOCATION_AREA_ONLY": "only an area was given, not a street address",
+    "POSTAL_CENTROID": "the map could only place it at the middle of the area",
+    "STREET_LEVEL_ONLY": "the map could only place it on the street, not the building",
+    "GEOCODE_AMBIGUOUS": "the map found more than one possible match",
+    "GEOCODER_UNAVAILABLE": "the map service could not be reached",
+    "GEOCODER_ERROR": "the map service returned an error",
+}
+
+
+def _because(reasons: list[str]) -> str:
+    texts = [_REASON_TEXT.get(r, r.replace("_", " ").lower()) for r in reasons if r not in ("LOCATION_UNCONFIRMED", "NO_PROVIDER_LINKED_EVIDENCE", "NO_GEOCODE")]
+    return "; ".join(dict.fromkeys(texts))
+
+
+def verdict_for(state: str, reasons: list[str], *, saved: bool = True) -> dict[str, Any]:
+    """Plain-language answer to "is the location genuine?" from the stored location state. Genuine needs an exact map
+    match AND a provider-linked proof; a map match alone is only "address found"."""
+    if state == "CORROBORATED":
+        return {"verdict": GENUINE, "text": "Location is genuine: the address matches the map and the provider has confirmed it.", "saved": saved}
+    if state in ("FAILED", "DISPUTED"):
+        why = _because(reasons)
+        return {"verdict": NOT_GENUINE, "text": "Location is not genuine" + (f": {why}." if why else "."), "saved": saved}
+    if state == "GEOCODED_ONLY":
+        return {"verdict": ADDRESS_FOUND, "text": "The address matches the map, but the provider has not confirmed the room is there yet.", "saved": saved}
+    if state == "UNRESOLVED":
+        why = _because(reasons)
+        return {"verdict": CANNOT_CONFIRM, "text": "Cannot confirm the location" + (f": {why}." if why else "."), "saved": saved}
+    return {"verdict": NOT_CHECKED, "text": "The location has not been checked yet.", "saved": saved}
+
+
+def location_verdict(db: Session, interest: Interest) -> dict[str, Any]:
+    """The saved location answer for this entry. A customer who has not signed up yet has no stored candidate, so
+    there is nothing saved until a check is run (and a check for them is not saved)."""
+    from app.services import external_location_verification as locv
+
+    if interest.opp is None:
+        return verdict_for("UNREVIEWED", [], saved=False)
+    state, reasons = locv.location_state(db, interest.opp)
+    return verdict_for(state, reasons)
+
+
+def check_location(db: Session, interest: Interest, *, actor: str) -> dict[str, Any]:
+    """Run the map check now (one map request). For a signed-up customer it is saved as evidence; for one who has not
+    signed up it is shown but not saved."""
+    from app.services import external_location_verification as locv
+
+    if interest.opp is not None:
+        locv.verify_geocode(db, interest.opp, actor=actor)
+        return location_verdict(db, interest)
+    room = interest.room
+    point = None
+    lat, lon = room.get("latitude"), room.get("longitude")
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and not isinstance(lat, bool):
+        point = (float(lat), float(lon))
+    from app.services.location import country_for_jurisdiction
+
+    market = str(room.get("country") or "")
+    outcome = locv.evaluate_geocode(
+        room.get("exact_address"), country_code=country_for_jurisdiction(market) or market, source_point=point,
+        geocoder=locv._default_geocoder, outlier_meters=int(settings.external_location_outlier_meters),
+    )
+    if outcome.result == locv.PASS and outcome.match == "EXACT":
+        state = locv.GEOCODED_ONLY
+    elif outcome.result in (locv.FAIL, locv.CONFLICT):
+        state = locv.FAILED if outcome.result == locv.FAIL else locv.DISPUTED
+    else:
+        state = locv.UNRESOLVED
+    return verdict_for(state, outcome.reasons, saved=False)

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, Mail, Printer, RefreshCw } from "lucide-react";
 import { CARD_ACTION_CLASS, ExternalRoomCard } from "@/components/user/ExternalRoomCard";
 import {
+  checkInterestLocation,
   listInterests,
   lookUpInterestOwner,
   markUnreachable,
@@ -17,6 +18,8 @@ import {
   type InterestStage,
   type InvitationPreview,
   type OwnerLetter,
+  type LocationAnswer,
+  type LocationVerdict,
   type OwnerLookupInfo,
   type SourcingSummary,
   type UnreachablePreview,
@@ -67,6 +70,63 @@ ${letter.bodyLines.map((l) => `<p>${esc(l)}</p>`).join("")}
   w.focus();
   w.print();
   return true;
+}
+
+const LOCATION_STYLE: Record<LocationVerdict, string> = {
+  GENUINE: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+  NOT_GENUINE: "bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300",
+  ADDRESS_FOUND: "bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200",
+  CANNOT_CONFIRM: "bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200",
+  NOT_CHECKED: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+};
+
+const LOCATION_LABEL: Record<LocationVerdict, string> = {
+  GENUINE: "Location genuine",
+  NOT_GENUINE: "Location not genuine",
+  ADDRESS_FOUND: "Address found, not confirmed",
+  CANNOT_CONFIRM: "Cannot confirm location",
+  NOT_CHECKED: "Location not checked",
+};
+
+/** Whether the room's location is genuine, in plain words, with a button to run the map check. */
+function LocationLine({ entry, onChanged }: { entry: InterestEntry; onChanged: () => void }) {
+  const [answer, setAnswer] = useState<LocationAnswer>(entry.location);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function run() {
+    setBusy(true);
+    setError("");
+    try {
+      setAnswer(await checkInterestLocation(entry.key));
+      onChanged(); // refresh the list so the badge on the row shows the new answer
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60" aria-label="Location check">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Is the location genuine?</p>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${LOCATION_STYLE[answer.verdict]}`}>{LOCATION_LABEL[answer.verdict]}</span>
+      </div>
+      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{answer.text}</p>
+      {!answer.saved && answer.verdict !== "NOT_CHECKED" && (
+        <p className="mt-1 text-[11px] text-slate-500">Not saved: the customer has not signed up yet.</p>
+      )}
+      <button
+        type="button"
+        onClick={run}
+        disabled={busy}
+        className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-[#0E2F73] px-4 py-2 text-xs font-bold text-white hover:bg-[#0B2560] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+        {answer.verdict === "NOT_CHECKED" ? "Check location (uses 1 map request)" : "Check again (uses 1 map request)"}
+      </button>
+      {error && <p role="alert" className="mt-1 text-xs text-red-600">{error}</p>}
+    </div>
+  );
 }
 
 /** ZR-EXT-OC-002 D02-02: a room with no lawful provider contact is UNRESOLVED. Say so, say why, say what happens next. */
@@ -493,6 +553,7 @@ function OpenedEntry({ entry, info, onInfo, onChanged }: {
           <Field label="Source link" value={room.sourceUrl} />
         </dl>
       </div>
+      <LocationLine entry={entry} onChanged={onChanged} />
       <ContactNotice entry={entry} />
       <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
       <EmailInvite entry={entry} onChanged={onChanged} />
@@ -534,6 +595,11 @@ function InterestRow({ entry, info, onInfo, onChanged }: {
               )}
               <p className="mt-1 text-[11px] text-slate-500">{entry.createdAt.slice(0, 16).replace("T", " ")} UTC</p>
             </div>
+            <p className="mt-2">
+              <span aria-label="Location verdict" className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${LOCATION_STYLE[entry.location.verdict]}`}>
+                {LOCATION_LABEL[entry.location.verdict]}
+              </span>
+            </p>
             {entry.outcome && (
               <p className="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Cannot be reached. The customer was told {(entry.outcome.notifiedAt ?? entry.outcome.decidedAt).slice(0, 10)}.

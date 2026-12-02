@@ -1,0 +1,101 @@
+"""The admin's Interested rooms page says whether each room's location is genuine (ZR-EXT-DQ-001 SS7.1)."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.models.external_location import ExternalLocationEvidence
+from app.services import external_interest_admin as svc
+from app.services import external_location_verification as locv
+from app.services import location as loc
+
+from tests.test_external_interests_admin import BASE, _ck, _pending, _setup, _signed_up  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("external_activated")
+
+
+def _geocoder(precision="ROOFTOP", house=None, found=True, country="US"):
+    def run(address, country_code):
+        if not found:
+            return loc.ValidationResult("UNRESOLVED", loc.CanonicalAddress(country_code=country), provider="google")
+        place = loc.CanonicalLocation(32.78, -96.8, precision, house_number_matched=house)
+        return loc.ValidationResult("VALIDATED", loc.CanonicalAddress(country_code=country), location=place, provider="google")
+    return run
+
+
+# -- the plain-language answer ----------------------------------------------------------------------------------
+
+def test_genuine_needs_the_map_and_the_provider():
+    assert svc.verdict_for("CORROBORATED", [])["verdict"] == "GENUINE"
+    assert svc.verdict_for("GEOCODED_ONLY", ["LOCATION_UNCONFIRMED"])["verdict"] == "ADDRESS_FOUND"  # a map match alone is not genuine
+    assert svc.verdict_for("UNREVIEWED", [])["verdict"] == "NOT_CHECKED"
+
+
+def test_a_failed_or_disputed_location_is_not_genuine_and_says_why():
+    failed = svc.verdict_for("FAILED", ["HOUSE_NUMBER_MISMATCH"])
+    assert failed["verdict"] == "NOT_GENUINE" and "house number does not match" in failed["text"]
+    disputed = svc.verdict_for("DISPUTED", ["COORDINATE_MISMATCH"])
+    assert disputed["verdict"] == "NOT_GENUINE" and "coordinates are far" in disputed["text"]
+
+
+def test_an_unresolved_location_cannot_be_confirmed_and_says_why():
+    v = svc.verdict_for("UNRESOLVED", ["LOCATION_UNIT_AMBIGUOUS"])
+    assert v["verdict"] == "CANNOT_CONFIRM" and "many units" in v["text"]
+
+
+# -- on the admin page -----------------------------------------------------------------------------------------
+
+def test_the_list_says_not_checked_until_a_check_is_run_and_never_runs_one_itself(client, db_session, monkeypatch):
+    called = []
+    monkeypatch.setattr(locv, "_default_geocoder", lambda a, c: called.append(a))
+    _signed_up(db_session, "a@example.test", "Ann Asker", i=1)
+    _pending(db_session, "lead@example.test", i=2)
+    body = client.get(BASE, cookies=_ck(db_session)).json()
+    assert {i["location"]["verdict"] for i in body["interests"]} == {"NOT_CHECKED"} and not called  # no map quota on a list
+
+
+def test_checking_a_signed_up_room_saves_the_answer(client, db_session, monkeypatch):
+    monkeypatch.setattr(locv, "_default_geocoder", _geocoder(house=False))
+    _, opp = _signed_up(db_session)
+    ck = _ck(db_session)
+    assert client.post(f"{BASE}/opp-{opp.id}/location-check", json={}, cookies=ck).status_code == 400  # needs the confirm marker
+    res = client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}, cookies=ck).json()["location"]
+    assert res["verdict"] == "NOT_GENUINE" and res["saved"] is True
+    assert db_session.query(ExternalLocationEvidence).count() == 1
+    listed = {i["key"]: i for i in client.get(BASE, cookies=ck).json()["interests"]}
+    assert listed[f"opp-{opp.id}"]["location"]["verdict"] == "NOT_GENUINE"  # the list now shows the saved answer
+
+
+def test_an_address_that_matches_the_map_is_found_not_yet_genuine(client, db_session, monkeypatch):
+    monkeypatch.setattr(locv, "_default_geocoder", _geocoder("ROOFTOP"))
+    _, opp = _signed_up(db_session)
+    res = client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}, cookies=_ck(db_session)).json()["location"]
+    assert res["verdict"] == "ADDRESS_FOUND"
+
+
+def test_a_customer_who_has_not_signed_up_gets_an_answer_that_is_not_saved(client, db_session, monkeypatch):
+    monkeypatch.setattr(locv, "_default_geocoder", _geocoder(found=False))
+    _pending(db_session, "lead@example.test", i=3)
+    ck = _ck(db_session)
+    key = next(i["key"] for i in client.get(BASE, cookies=ck).json()["interests"] if i["stage"] == "WAITING_SIGNUP")
+    res = client.post(f"{BASE}/{key}/location-check", json={"confirm": True}, cookies=ck).json()["location"]
+    assert res["verdict"] == "NOT_GENUINE" and res["saved"] is False
+    assert db_session.query(ExternalLocationEvidence).count() == 0
+
+
+def test_a_map_service_that_is_down_is_cannot_confirm_never_genuine(client, db_session, monkeypatch):
+    def down(address, country):
+        raise loc.LocationUnavailable("down")
+
+    monkeypatch.setattr(locv, "_default_geocoder", down)
+    _, opp = _signed_up(db_session)
+    res = client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}, cookies=_ck(db_session)).json()["location"]
+    assert res["verdict"] == "CANNOT_CONFIRM" and "could not be reached" in res["text"]
+
+
+def test_the_location_check_is_admin_only_and_leaks_no_address(client, db_session, monkeypatch):
+    monkeypatch.setattr(locv, "_default_geocoder", _geocoder("ROOFTOP"))
+    _, opp = _signed_up(db_session)
+    assert client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}).status_code == 401
+    res = client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}, cookies=_ck(db_session))
+    assert "Grand Lake" not in res.text and "32.78" not in res.text

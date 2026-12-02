@@ -78,6 +78,16 @@ export interface ContactResolution {
   ownerRecordOnly: boolean;
 }
 
+/** Is the room's location genuine? GENUINE needs the address to match the map AND the provider to confirm it. */
+export type LocationVerdict = "GENUINE" | "NOT_GENUINE" | "ADDRESS_FOUND" | "CANNOT_CONFIRM" | "NOT_CHECKED";
+
+export interface LocationAnswer {
+  verdict: LocationVerdict;
+  text: string;
+  /** False for a customer who has not signed up yet: the answer is shown but not stored. */
+  saved: boolean;
+}
+
 export interface SourcingRoom {
   roomKey: string;
   area: string | null;
@@ -105,6 +115,7 @@ export interface SourcingSummary {
 
 export interface InterestEntry {
   key: string;
+  location: LocationAnswer;
   contact: ContactResolution;
   stage: InterestStage;
   createdAt: string;
@@ -202,6 +213,7 @@ function toInterest(raw: Json): InterestEntry {
     },
     owner: toOwnerState(raw.owner),
     contact: toContact(raw.contact),
+    location: toLocation(raw.location),
     invitation: inv ? { status: String(inv.status ?? ""), sentAt: String(inv.sent_at ?? "") } : null,
     emailInvite: {
       canSend: email.can_send === true,
@@ -215,6 +227,24 @@ function toInterest(raw: Json): InterestEntry {
       blockedReasons: Array.isArray(letter.blocked_reasons) ? (letter.blocked_reasons as unknown[]).map(String) : [],
     },
   };
+}
+
+const VERDICTS: LocationVerdict[] = ["GENUINE", "NOT_GENUINE", "ADDRESS_FOUND", "CANNOT_CONFIRM", "NOT_CHECKED"];
+
+function toLocation(value: unknown): LocationAnswer {
+  const l = (value && typeof value === "object" ? value : {}) as Json;
+  const verdict = String(l.verdict ?? "NOT_CHECKED") as LocationVerdict;
+  return {
+    verdict: VERDICTS.includes(verdict) ? verdict : "NOT_CHECKED",
+    text: String(l.text ?? "The location has not been checked yet."),
+    saved: l.saved !== false,
+  };
+}
+
+/** Run the map check for this entry's room now (one map request) and get the plain-language answer. */
+export async function checkInterestLocation(key: string): Promise<LocationAnswer> {
+  const raw = await request<Json>(`${interestPath(key)}/location-check`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+  return toLocation(raw.location);
 }
 
 function toContact(value: unknown): ContactResolution {

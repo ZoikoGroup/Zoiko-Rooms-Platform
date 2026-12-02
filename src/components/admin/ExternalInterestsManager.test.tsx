@@ -1,10 +1,11 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { ExternalInterestsManager, printLetter } from "@/components/admin/ExternalInterestsManager";
 
 vi.mock("@/lib/external-rooms-admin", async (orig) => ({
   ...(await orig<typeof import("@/lib/external-rooms-admin")>()),
+  checkInterestLocation: vi.fn(),
   listInterests: vi.fn(),
   lookUpInterestOwner: vi.fn(),
   previewInterestInvitation: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock("@/lib/external-rooms-admin", async (orig) => ({
 }));
 
 import {
+  checkInterestLocation,
   listInterests,
   lookUpInterestOwner,
   markUnreachable,
@@ -36,7 +38,7 @@ const OWNER = { names: ["Pat Example"], ownerType: "Individual", mailingAddress:
 
 function entry(over: Partial<InterestEntry> = {}): InterestEntry {
   return {
-    key: "opp-1", contact: { state: "CONTACT_AVAILABLE", reason: null, reasonText: null, nextStep: null, ownerChecked: false, ownerRecordOnly: false },
+    key: "opp-1", location: { verdict: "NOT_CHECKED", text: "The location has not been checked yet.", saved: true }, contact: { state: "CONTACT_AVAILABLE", reason: null, reasonText: null, nextStep: null, ownerChecked: false, ownerRecordOnly: false },
     stage: "REQUESTED", createdAt: "2026-11-29T10:15:00Z", outreachStatus: "PENDING",
     customer: { name: "Bea Buyer", email: "bea@example.test", phone: "+1 2125551234" },
     consent: { message: "Please connect us", fields: ["desired_area", "budget_band"], details: {} },
@@ -404,5 +406,27 @@ describe("unresolved provider contact (ZR-EXT-OC-002 D02-02)", () => {
     expect(panel).toHaveTextContent("Lawfully usable now");
     expect(panel).toHaveTextContent(/Palmer, MA.*3 customers \(1 not signed up yet\)/);
     expect(panel).not.toHaveTextContent("bea@example.test");
+  });
+});
+
+describe("location genuineness", () => {
+  it("shows a badge on the row and runs the check on request", async () => {
+    show([entry()]);
+    vi.mocked(checkInterestLocation).mockResolvedValue({ verdict: "NOT_GENUINE", text: "Location is not genuine: the house number does not match the map.", saved: true });
+    render(<ExternalInterestsManager />);
+    expect(await screen.findByLabelText("Location verdict")).toHaveTextContent("Location not checked");
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /check location \(uses 1 map request\)/i }));
+    await waitFor(() => expect(checkInterestLocation).toHaveBeenCalledWith("opp-1"));
+    const panel = await screen.findByLabelText("Location check");
+    await waitFor(() => expect(panel).toHaveTextContent("house number does not match"));
+    expect(panel).toHaveTextContent("Location not genuine");
+  });
+
+  it("says a map match alone is not yet genuine, and a genuine room is shown as genuine", async () => {
+    show([entry({ location: { verdict: "ADDRESS_FOUND", text: "The address matches the map, but the provider has not confirmed the room is there yet.", saved: true } })]);
+    render(<ExternalInterestsManager />);
+    expect(await screen.findByLabelText("Location verdict")).toHaveTextContent("Address found, not confirmed");
+    show([entry({ location: { verdict: "GENUINE", text: "Location is genuine", saved: true } })]);
   });
 });
