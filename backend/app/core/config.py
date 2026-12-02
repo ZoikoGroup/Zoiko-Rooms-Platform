@@ -316,29 +316,101 @@ class Settings(BaseSettings):
     # ACTIVE + legal/security approved and external.search_fallback is on.
     # RentCast (US, source_id "rentcast"): free plan is 50 requests/month.
     rentcast_api_key: str = ""
+    # RentCast's Developer plan: 50 requests a month, then $0.20 per request. The app stops
+    # calling it at this many (a margin under 50 for manual checks). 0 = no cap.
+    rentcast_monthly_request_cap: int = 45
     rentcast_api_url: str = "https://api.rentcast.io/v1/listings/rental/long-term"
+    # True = never call RentCast; show the listings typed into rentcast_manual_file instead.
+    rentcast_manual_mode: bool = False
+    rentcast_manual_file: str = "data/rentcast_manual.json"
+    # Rooms a search fetched from a source API are kept in the database this many days and shown again to
+    # later searches without a new request (each card says when it was last checked). 0 = off.
+    external_listing_cache_days: int = 10
+    # A visitor who clicks "interested" on an external room before they have an account leaves an email and phone
+    # (with a plain notice) so the request can continue once they sign up. Kept encrypted for this many days, wiped
+    # the moment it is linked to their account, and nothing goes to the provider until they sign in and consent.
+    external_interest_capture_enabled: bool = True
+    external_interest_ttl_days: int = 7
+    external_interest_rate_limit_max: int = 10  # captures per visitor address per hour
+    # Owner lookup (RentCast /v1/properties, one request per address, same monthly cap as listings).
+    # OFF by default: owner names and mailing addresses are personal data and need Legal's sign-off.
+    rentcast_owner_lookup_enabled: bool = False
+    rentcast_properties_url: str = "https://api.rentcast.io/v1/properties"
+    # How long a stored owner answer (including "RentCast has no owner for this address") is reused.
+    external_owner_cache_days: int = 30
     # Domain (Australia, source_id "domain_au"): terms require attribution and
     # a link to the original listing, so it is registered for internal
     # opportunities only unless Legal approves masked display.
     domain_api_key: str = ""
     domain_api_url: str = "https://api.domain.com.au/v1/listings/residential/_search"
-    # Brave Search API (source_id "brave_web"): finds listings only on websites
-    # that are approved PUBLIC_FETCH registry sources (site_domain). Free plan
-    # includes monthly credits; search attribution required.
-    brave_search_api_key: str = ""
-    brave_search_api_url: str = "https://api.search.brave.com/res/v1/web/search"
-    # Parallel Search API (source_id "parallel_web"), same approved-sites-only
-    # rule as Brave. Free plan: monthly credits.
-    parallel_api_key: str = ""
-    parallel_search_api_url: str = "https://api.parallel.ai/v1/search"
-    # TinyFish Search API (source_id "tinyfish_web"), same approved-sites-only
-    # rule. Free up to 12,000 searches a day.
-    tinyfish_api_key: str = ""
-    tinyfish_search_api_url: str = "https://api.search.tinyfish.ai"
-    # "parallel" | "tinyfish" | "brave"; empty = the first provider with a key
-    # (Parallel, TinyFish, then Brave).
-    web_search_provider: str = ""
+    # Trade Me (New Zealand, source_id "trademe_nz"), ZR-EXT-API-001 SS4.7: Flatmates search.
+    # Its standard developer terms restrict marketing, combining and resale, so this adapter
+    # cannot be enabled until a written commercial exception is recorded (set-licence --contract-ref).
+    trademe_consumer_key: str = ""
+    trademe_consumer_secret: str = ""
+    trademe_api_url: str = "https://api.trademe.co.nz/v1/Search/Flatmates.json"
     external_listing_timeout_seconds: float = 8.0
+    # ZR-EXT-API-001: the website shows external candidates only when they are room-level
+    # (room, bed space, shared room). Whole-property adverts are not rooms (SR-04).
+    external_website_room_scope_only: bool = True
+    # ZR-EXT-DQ-001 SS1.2 P0 kill switch. RentCast lists whole properties found advertised as active; they are
+    # not verified, available rooms. While this is False no RentCast card is shown on the website (the adapter
+    # stays available to internal workflows). Turn on only after display rights and disclosure UX are cleared.
+    rentcast_public_external_cards_enabled: bool = False
+    # ZR-EXT-OC-002 Appendix A: every one of these is FALSE until its prerequisite is met and recorded.
+    external_provider_outreach_enabled: bool = False   # source rights + approved market contact policy + suppression
+    rentcast_outreach_enabled: bool = False            # RentCast contract/contact rights approved
+    partner_onboarding_enabled: bool = False           # identity/KYB, scoped authority and support process released
+    renter_prospect_disclosure_enabled: bool = False   # decision point + consent UX + delivery receipts + QA signoff
+    partner_secure_inbox_enabled: bool = False         # ABAC, revocation-aware retrieval, security review
+    # One initial invitation per counterparty in this many days (SS5.2 proposed cap; not a legal safe harbour).
+    external_outreach_contact_cap: int = 1
+    # How long a provider's portal session lasts after they open their one-time invitation link.
+    provider_session_ttl_hours: int = 24
+    # A renter must have signed in this recently to authorize or release a disclosure (step-up, SS9.2).
+    step_up_max_age_seconds: int = 600
+    external_outreach_cap_window_days: int = 30
+    # Outreach message templates Legal has approved (comma separated versions).
+    approved_outreach_template_versions: str = "ZR-OUTREACH-2.0,ZR-LISTING-INVITE-1.0"
+    # ZR-EXT-DQ-001 SS9.3: Zoiko Rooms charges only its Listing Fee. Any introduction / referral / fee-sharing
+    # model for external inventory stays off in every environment until Legal, Finance and the Founder approve it.
+    external_partner_fee_sharing_enabled: bool = False
+    # ZR-EXT-GATE-003: when on, an external source is shown only while an enabling certification for its exact
+    # market and capability exists (default DENY). Off keeps today's behaviour (the source registry and the
+    # kill switches alone decide) so nothing disappears before certifications are recorded; turn it on at go-live.
+    external_require_certification: bool = False
+    # Sign in with Google (OAuth 2.0 web client from Google Cloud Console). Empty = the button reports "not set up".
+    # The redirect URI to register with Google is {PUBLIC_API_URL}/api/users/oauth/google/callback.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    # ZR-EXT-DQ-001 SS7.1: a source's own coordinates and the address geocode may differ by this much before the
+    # candidate's location is flagged CONFLICT (a proposed default, to be tuned per market).
+    external_location_outlier_meters: int = 500
+    # ZR-EXT-DQ-001 SS8.1: a provider's "this room is available" confirmation is only good for this long
+    # (a proposed default, tuned from measured false-availability). After it, availability is "not confirmed".
+    external_availability_confirmation_ttl_seconds: int = 1800
+    # A room that has been advertised longer than this many days is not shown: the longer it has been up, the more
+    # likely it has already been taken. The source's "days on market" is topped up by how long ago we fetched it, so
+    # a stored room does not look younger than it is. 0 = no limit. The rooms stay stored; they are only not shown.
+    external_max_days_on_market: int = 60
+    # When True, a room is shown only if we can actually reach someone about it: the advertiser gave an email, or the
+    # property records name an owner with a mailing address. OFF by default: owners are found one zip code at a time
+    # (about 3 requests per new city) and in testing almost none matched, so it spent requests and showed nothing.
+    # With it off, a city search costs 1 request and the owner is looked up only when a customer is interested.
+    external_require_reachable: bool = False
+    # Owners are found with one property-records request per zip code (up to 500 properties), spent only on rooms that
+    # passed every other rule. This is the most requests one search may make for that; the rest stay unchecked (hidden).
+    external_owner_precheck_max_requests: int = 3
+    # Shared secret for operator-only external-source calls (reconcile). Empty = those routes are off.
+    source_operator_token: str = ""
+    # E-signature for provider agreements (ZR-PARTNER-001 SS9). Provider-neutral:
+    # esign_provider names the adapter ("" = none, nothing is ever sent for signing),
+    # esign_api_url / esign_api_key reach it, and esign_webhook_secret verifies the
+    # signed callback that is the ONLY thing that can execute an agreement.
+    esign_provider: str = ""
+    esign_api_url: str = ""
+    esign_api_key: str = ""
+    esign_webhook_secret: str = ""
     # Partner feed pulls (services/feed_sync.py): UK BLM, US RESO Web API, or
     # Zoiko Rooms' simple CSV/JSON format, configured per registry row.
     partner_feed_timeout_seconds: float = 30.0
@@ -439,12 +511,7 @@ class Settings(BaseSettings):
         machine that sent it, so a localhost link is never useful. Only an explicit PUBLIC_SITE_URL that is a
         public https address (e.g. a staging site) overrides it; FRONTEND_URL is never used for emails."""
         url = self.public_site_url.strip().rstrip("/")
-        is_local = "localhost" in url or "127.0.0.1" in url
-        if url.startswith("https://") and not is_local:
-            return url
-        # Local dev only: an explicit http://localhost PUBLIC_SITE_URL makes email links (password reset,
-        # confirm email, ...) open the local frontend. Never honoured in production, which always gets the live site.
-        if is_local and url.startswith(("http://", "https://")) and not self.is_production:
+        if url.startswith("https://") and "localhost" not in url and "127.0.0.1" not in url:
             return url
         return PRODUCTION_SITE_URL
 
@@ -491,8 +558,8 @@ class Settings(BaseSettings):
         return "face_match"
 
     @field_validator("google_maps_api_key", "mapbox_access_token",
-                     "here_api_key", "public_search_service_token", "parallel_api_key", "tinyfish_api_key",
-                     "brave_search_api_key", "rentcast_api_key", "domain_api_key", mode="before")
+                     "here_api_key", "public_search_service_token", "source_operator_token", "trademe_consumer_key", "trademe_consumer_secret", "rentcast_api_key", "domain_api_key",
+                     "esign_api_key", "esign_webhook_secret", "google_oauth_client_id", "google_oauth_client_secret", mode="before")
     @classmethod
     def _strip_secret(cls, value):
         """Stray whitespace around a key (e.g. in .env) is never part of it;
@@ -526,6 +593,16 @@ class Settings(BaseSettings):
         for flag in RENTAL_MONEY_MOVEMENT_FLAGS:
             if getattr(self, flag):
                 problems.append(f"{flag.upper()} must be false -- Zoiko Rooms never moves rental money (ZR-PAY-CFG-001)")
+        if self.external_partner_fee_sharing_enabled:
+            problems.append("EXTERNAL_PARTNER_FEE_SHARING_ENABLED must be false until Legal, Finance and the Founder approve it (ZR-EXT-DQ-001 SS9.3)")
+        if self.google_oauth_client_id or self.google_oauth_client_secret:
+            # Sign in with Google: Google only sends people back to a registered https address, and the person is sent on
+            # to the site afterwards, so both must be the real public https addresses.
+            if not (self.google_oauth_client_id and self.google_oauth_client_secret):
+                problems.append("GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET must both be set (or both empty)")
+            for name, value in (("PUBLIC_API_URL", self.public_api_url), ("FRONTEND_URL", self.frontend_url)):
+                if not value.startswith("https://") or "localhost" in value:
+                    problems.append(f"{name} must be the public https:// address when Sign in with Google is on")
         if self.stripe_secret_key:
             problems.extend(self._stripe_production_problems())
         else:

@@ -199,8 +199,10 @@ def update_details(db: Session, user: UserAccount, *, given_name: str, middle_na
         or (profile.date_of_birth is not None and profile.date_of_birth != new_dob)
     )
     if profile.state == "VERIFIED" and material:
+        from app.core.no_password import require_password
         from app.core.security import verify_password
 
+        require_password(user, http_status=status.HTTP_403_FORBIDDEN)
         if not current_password or not verify_password(current_password, user.hashed_password):
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,

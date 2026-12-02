@@ -17,3 +17,9 @@ data/geoip/
 
 # Face-match models (downloaded by download_face_models.py)
 models/*.onnx
+
+# Local production-mode run (docker-compose.prodlocal.yml)
+uploads-prodlocal/
+secure_uploads-prodlocal/
+data-prodlocal/
+caddy-local-root.crt

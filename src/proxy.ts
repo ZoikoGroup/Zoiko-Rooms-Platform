@@ -60,7 +60,6 @@ export const config = {
     "/properties/:path*",
     "/payments/:path*",
     "/reviews/:path*",
-    "/team/:path*",
     "/settings/:path*",
     "/trust-safety/:path*",
     "/finance/:path*",

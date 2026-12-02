@@ -14,6 +14,9 @@ jobs:
           host: ${{ secrets.GCP_SSH_HOST }}
           username: ${{ secrets.GCP_SSH_USER }}
           key: ${{ secrets.GCP_SSH_KEY }}
+          # The whole deploy is one SSH command and the default limit is 10 minutes. On this server `npm ci` alone can
+          # take about 7, so `next build` was cut off mid-build (runs of 2026-11-03 and 2026-12-02) and pm2 never restarted.
+          command_timeout: 30m
           script: |
             set -e
 
@@ -47,7 +50,7 @@ jobs:
 
             cd /var/www/zoiko-rooms-platform/app
             git pull origin main
-            npm ci
+            npm ci --no-audit --no-fund --prefer-offline
             npm run build
             pm2 restart zoiko-rooms-platform
             pm2 save

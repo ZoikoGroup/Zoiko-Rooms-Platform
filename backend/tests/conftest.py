@@ -41,6 +41,17 @@ from app.models.user_account import UserAccount
 
 
 @pytest.fixture(autouse=True)
+def _external_outreach_switches_on(monkeypatch):
+    """ZR-EXT-OC-002 Appendix A: the outreach / onboarding / disclosure / inbox switches default to FALSE in the app.
+    The suite exercises those flows, so it turns them on; tests of the defaults set them back off explicitly."""
+    from app.core.config import settings as _s
+
+    for name in ("external_provider_outreach_enabled", "rentcast_outreach_enabled", "partner_onboarding_enabled",
+                 "renter_prospect_disclosure_enabled", "partner_secure_inbox_enabled"):
+        monkeypatch.setattr(_s, name, True)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_from_real_provider_credentials(monkeypatch):
     """Tests must never depend on -- or be silently changed by -- whatever
     real credentials happen to be in a developer's local backend/.env
@@ -67,9 +78,11 @@ def _isolate_from_real_provider_credentials(monkeypatch):
     monkeypatch.setattr(settings, "location_fallback_enabled", True)
     monkeypatch.setattr(settings, "location_fallback_providers", "mapbox,here")
     # External listing/search APIs (ZR-AI-SEARCH-001): never call them for real.
-    for key in ("rentcast_api_key", "domain_api_key", "brave_search_api_key", "parallel_api_key",
-                "tinyfish_api_key", "web_search_provider"):
+    monkeypatch.setattr(settings, "rentcast_monthly_request_cap", 0)  # tests must never write the usage file
+    for key in ("rentcast_api_key", "domain_api_key", "trademe_consumer_key", "trademe_consumer_secret"):
         monkeypatch.setattr(settings, key, "")
+    # A developer's .env may switch RentCast public cards on to try the site; the suite tests the code default (off).
+    monkeypatch.setattr(settings, "rentcast_public_external_cards_enabled", False)
 
 
 @pytest.fixture(autouse=True)
@@ -355,6 +368,10 @@ def external_activated(db_session: Session) -> None:
                 public_fetch_enabled=True, provider_outreach_enabled=True,
                 permitted_outreach_channels=["EMAIL", "PLATFORM_MESSAGE"],
                 direct_contact_release_enabled=True,
+                # ZR-EXT-OC-002: what a market must document before any outreach. Individuals stay allowed here
+                # so the older flows keep running; the contact-policy tests switch it off.
+                lawful_basis_note="Legitimate interest: B2B partnership invitation", privacy_notice_url="https://example.test/privacy",
+                sender_postal_address="1 Test Street, Test City", allow_individual_outreach=True,
             )
         )
     db_session.flush()
@@ -477,3 +494,14 @@ def stored_refs(db: Session, category: str) -> list[str]:
     from app.models.stored_file import StoredFile
 
     return list(db.scalars(select(StoredFile.storage_ref).where(StoredFile.category == category)))
+
+
+@pytest.fixture(autouse=True)
+def _demo_env_must_not_leak(monkeypatch) -> None:
+    """backend/.env may carry local demo switches (hand-entered RentCast rows, whole units on the website).
+    Tests assert the production defaults, so pin them here."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "rentcast_manual_mode", False)
+    monkeypatch.setattr(settings, "external_listing_cache_days", 0)  # the real database is never touched
+    monkeypatch.setattr(settings, "external_website_room_scope_only", True)

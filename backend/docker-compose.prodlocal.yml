@@ -1,0 +1,54 @@
+# Run the whole app LOCALLY in production mode as https://app.zoikorooms.com, next to the normal dev stack.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prodlocal.yml --profile prodlocal up -d --build
+#
+# Needs (see docs/prodlocal.md): a hosts entry "127.0.0.1 app.zoikorooms.com" and Caddy's local root certificate trusted
+# on this PC. Uses its OWN database (zoiko_rooms_prodlocal), its own upload folders and the secrets in .env.prodlocal,
+# so the dev stack and its data are untouched. The dev stack (3000 / 8000) keeps running.
+services:
+  backend-prod:
+    image: backend-backend:latest
+    profiles: ["prodlocal"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+      - .env.prodlocal
+    volumes:
+      - ./uploads-prodlocal:/app/uploads
+      - ./secure_uploads-prodlocal:/app/secure_uploads
+      - ./data-prodlocal:/app/data
+
+  frontend-prod:
+    profiles: ["prodlocal"]
+    image: zoiko-frontend-prodlocal:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        # The API shares the site's address in production, so the browser calls the same origin.
+        NEXT_PUBLIC_API_URL: https://app.zoikorooms.com
+    restart: unless-stopped
+    depends_on:
+      - backend-prod
+    environment:
+      API_URL: http://backend-prod:8000
+
+  caddy:
+    profiles: ["prodlocal"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.prodlocal:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - backend-prod
+      - frontend-prod
+
+volumes:
+  caddy_data:

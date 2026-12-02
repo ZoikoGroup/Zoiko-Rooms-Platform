@@ -12,6 +12,7 @@ import {
   CreditCard,
   DoorOpen,
   Gavel,
+  Globe2,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -19,7 +20,6 @@ import {
   ShieldCheck,
   Star,
   Users,
-  UsersRound,
   Wallet,
   X,
 } from "lucide-react";
@@ -39,9 +39,9 @@ const navItems = [
   { href: "/guests", label: "Guests", icon: Users },
   { href: "/payments", label: "Payments", icon: CreditCard },
   { href: "/reviews", label: "Reviews", icon: Star },
+  { href: "/external-rooms", label: "Interested rooms", icon: Globe2 },
   { href: "/trust-safety", label: "Trust & Safety", icon: ShieldCheck },
   { href: "/support", label: "Support", icon: LifeBuoy },
-  { href: "/team", label: "Team", icon: UsersRound },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

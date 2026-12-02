@@ -76,3 +76,14 @@ describe("Find a Room filters in the address", () => {
     expect(applyFiltersToParams(new URLSearchParams(), { ...defaultFilters(TODAY), moveIn: TODAY }, TODAY).has("move")).toBe(false);
   });
 });
+
+describe("the 'above' price value in the page address", () => {
+  it("survives a round trip through the address, and a bad value is ignored", () => {
+    const filters = filtersFromParams(new URLSearchParams("price=above:300000"), TODAY);
+    expect(filters.price).toBe("above:300000");
+    const out = applyFiltersToParams(new URLSearchParams(), { ...defaultFilters(TODAY), price: "above:300000" }, TODAY);
+    expect(out.get("price")).toBe("above:300000");
+    expect(filtersFromParams(new URLSearchParams("price=above:0"), TODAY).price).toBe("all");
+    expect(filtersFromParams(new URLSearchParams("price=above:x"), TODAY).price).toBe("all");
+  });
+});

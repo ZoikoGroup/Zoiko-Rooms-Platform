@@ -9,6 +9,7 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { errorMessage } from "@/lib/user-api";
 import {
   getProviderRequest,
+  openProviderSession,
   providerConsentToRelease,
   providerOptOut,
   providerSendMessage,
@@ -41,7 +42,9 @@ const OPTION_TEXT: Record<string, { title: string; detail: string }> = {
  *  request from the signed link in Zoiko Rooms' email. No account is needed;
  *  the renter's identity stays private unless both sides agree to share. */
 export default function ProviderRespondPage({ searchParams }: { searchParams: Promise<{ token?: string; action?: string }> }) {
-  const { token, action } = use(searchParams);
+  const { token: inviteToken, action } = use(searchParams);
+  // The emailed link works once; after that every call uses the session token the server gave back (ZR-EXT-OC-002 SS13.1).
+  const [token, setToken] = useState<string | undefined>(undefined);
   const [view, setView] = useState<ProviderRequestView | null>(null);
   const [loadError, setLoadError] = useState("");
   const [model, setModel] = useState("CLAIM_AND_LIST");
@@ -53,12 +56,19 @@ export default function ProviderRespondPage({ searchParams }: { searchParams: Pr
   const [optedOut, setOptedOut] = useState(false);
 
   useEffect(() => {
-    if (!token) {
+    if (!inviteToken) {
       setLoadError("This link is missing its token. Use the link from Zoiko Rooms' email.");
       return;
     }
-    getProviderRequest(token).then(setView).catch((err) => setLoadError(errorMessage(err, "This link isn't valid.")));
-  }, [token]);
+    if (action === "opt-out") return; // opting out needs only the emailed link; it must work even after the link was used
+    openProviderSession(inviteToken)
+      .then((session) => {
+        setToken(session);
+        return getProviderRequest(session);
+      })
+      .then(setView)
+      .catch((err) => setLoadError(errorMessage(err, "This link isn't valid.")));
+  }, [inviteToken, action]);
 
   async function run(fn: () => Promise<ProviderRequestView | void>) {
     setBusy(true);
@@ -105,12 +115,22 @@ export default function ProviderRespondPage({ searchParams }: { searchParams: Pr
           <h1 className="font-heading text-xl font-bold text-primary-900 dark:text-white">A renter asked us to contact you</h1>
 
           {loadError && <p className="text-sm text-accent-700" role="alert">{loadError}</p>}
-          {!view && !loadError && <p className="text-sm text-slate-400" role="status">Loading...</p>}
+          {!view && !loadError && action !== "opt-out" && <p className="text-sm text-slate-400" role="status">Loading...</p>}
 
           {optedOut ? (
             <p className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200" role="status">
               <BadgeCheck className="h-4 w-4" aria-hidden="true" /> You won&apos;t be contacted by Zoiko Rooms again.
             </p>
+          ) : action === "opt-out" ? (
+            <div className="space-y-3">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                Stop all contact from Zoiko Rooms about rooms you advertise? We&apos;ll keep a one-way record of your
+                contact so we never message you again.
+              </p>
+              <Button disabled={busy || !inviteToken} onClick={() => inviteToken && run(async () => { await providerOptOut(inviteToken); setOptedOut(true); })}>
+                Opt out of contact
+              </Button>
+            </div>
           ) : view && (
             <>
               <p className="text-sm text-slate-700 dark:text-slate-200">
@@ -140,7 +160,7 @@ export default function ProviderRespondPage({ searchParams }: { searchParams: Pr
                     Stop all contact from Zoiko Rooms about rooms you advertise? We&apos;ll keep a one-way record of your
                     contact so we never message you again.
                   </p>
-                  <Button disabled={busy} onClick={() => token && run(async () => { await providerOptOut(token); setOptedOut(true); })}>
+                  <Button disabled={busy} onClick={() => inviteToken && run(async () => { await providerOptOut(inviteToken); setOptedOut(true); })}>
                     Opt out of contact
                   </Button>
                 </div>
@@ -181,7 +201,7 @@ export default function ProviderRespondPage({ searchParams }: { searchParams: Pr
                   </div>
                   <p className="text-xs text-slate-500">
                     Don&apos;t want to hear from us?{" "}
-                    <Link className="underline" href={`/provider/respond?token=${encodeURIComponent(token ?? "")}&action=opt-out`}>Opt out of contact</Link>.
+                    <Link className="underline" href={`/provider/respond?token=${encodeURIComponent(inviteToken ?? "")}&action=opt-out`}>Opt out of contact</Link>.
                   </p>
                 </form>
               ) : view.status === "DECLINED" ? (

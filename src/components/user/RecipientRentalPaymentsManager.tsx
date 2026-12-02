@@ -8,7 +8,7 @@ import { Loader } from "@/components/ui/Loader";
 import { Modal } from "@/components/ui/Modal";
 import { Card, EmptyState, Field, SectionHeading, Toast, inputClass, selectClass, useToast } from "@/components/user/ui";
 import { RentalPaymentEvidenceList } from "@/components/user/RentalPaymentEvidenceList";
-import { COUNTRY_OPTIONS, resolveBankFieldSchema } from "@/lib/bankFieldSchemas";
+import { COUNTRY_OPTIONS, limitText, resolveBankFieldSchema, sanitizeBankField, validateBankDetails, validateBankField } from "@/lib/bankFieldSchemas";
 import { HostReturnsManager } from "@/components/user/RentalPaymentReturns";
 import { RentalPaymentTimeline } from "@/components/user/RentalPaymentTimeline";
 import {
@@ -1202,6 +1202,14 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
   const [recipientName, setRecipientName] = useState("");
   const [countryCode, setCountryCode] = useState("GB");
   const [bankDetails, setBankDetails] = useState<Record<string, string>>({});
+  // which bank fields were left (so a wrong value is flagged then) and which had extra characters removed
+  const [bankTouched, setBankTouched] = useState<Record<string, boolean>>({});
+  const [bankNotes, setBankNotes] = useState<Record<string, string>>({});
+  function resetBank() {
+    setBankDetails({});
+    setBankTouched({});
+    setBankNotes({});
+  }
   const [referenceFormat, setReferenceFormat] = useState("");
   const [additionalInstructions, setAdditionalInstructions] = useState("");
   const [authorizedRecipientConfirmed, setAuthorizedRecipientConfirmed] = useState(false);
@@ -1231,6 +1239,14 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
       setError(`Choose the ${railCategory?.subtypeLabel.toLowerCase() ?? "payment network"}.`);
       return;
     }
+    const bankProblems = validateBankDetails(bankFieldSchema, bankDetails);
+    const firstBad = bankFieldSchema.fields.find((f) => bankProblems[f.key]);
+    if (firstBad) {
+      setBankTouched(Object.fromEntries(bankFieldSchema.fields.map((f) => [f.key, true])));
+      setError(bankProblems[firstBad.key]);
+      document.getElementById(`bank-${firstBad.key}`)?.focus();
+      return;
+    }
     setSubmitting(true);
     setError("");
     try {
@@ -1240,7 +1256,7 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
       });
       setFormOpen(false);
       setRecipientName("");
-      setBankDetails({});
+      resetBank();
       setReferenceFormat("");
       setAdditionalInstructions("");
       setAuthorizedRecipientConfirmed(false);
@@ -1368,7 +1384,7 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
               onChange={(e) => {
                 setMethod(e.target.value as RentalPaymentInstructionMethod);
                 setMethodSubtype("");
-                setBankDetails({});
+                resetBank();
               }}
               className={selectClass}
             >
@@ -1387,7 +1403,7 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
                 onChange={(e) => {
                   setCountryCode(e.target.value);
                   setMethodSubtype("");
-                  setBankDetails({});
+                  resetBank();
                 }}
                 className={selectClass}
               >
@@ -1407,7 +1423,7 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
                   value={methodSubtype}
                   onChange={(code) => {
                     setMethodSubtype(code);
-                    setBankDetails({});
+                    resetBank();
                   }}
                   placeholder="Select..."
                   required
@@ -1419,16 +1435,40 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
               )}
             </div>
           )}
-          {bankFieldSchema.fields.map((field) => (
-            <Field key={field.key} label={`${field.label} *`} hint={field.hint}>
-              <input
-                required
-                value={bankDetails[field.key] ?? ""}
-                onChange={(e) => setBankDetails((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                className={inputClass}
-              />
-            </Field>
-          ))}
+          {bankFieldSchema.fields.map((field) => {
+            const value = bankDetails[field.key] ?? "";
+            const message = bankTouched[field.key] ? validateBankField(field, value) : null;
+            const limit = limitText(field);
+            return (
+              <Field
+                key={field.key}
+                label={`${field.label} *`}
+                hint={limit && !field.hint.includes(limit.split(" ")[0]) ? `${field.hint} (maximum ${limit})` : field.hint}
+                error={message}
+                note={bankNotes[field.key]}
+              >
+                <input
+                  id={`bank-${field.key}`}
+                  required
+                  value={value}
+                  maxLength={field.maxLength}
+                  inputMode={field.inputMode}
+                  autoComplete="off"
+                  aria-invalid={message ? true : undefined}
+                  onChange={(e) => {
+                    const { value: next, tooLong } = sanitizeBankField(field, e.target.value);
+                    setBankDetails((prev) => ({ ...prev, [field.key]: next }));
+                    setBankNotes((prev) => ({
+                      ...prev,
+                      [field.key]: tooLong && limit ? `Only ${limit} are allowed, so the extra characters were removed.` : "",
+                    }));
+                  }}
+                  onBlur={() => setBankTouched((prev) => ({ ...prev, [field.key]: true }))}
+                  className={cn(inputClass, message && "border-rose-400 focus:ring-rose-300")}
+                />
+              </Field>
+            );
+          })}
           <p className="text-xs text-slate-400">
             The tenant sees these details in full to pay you -- only the last 4 characters of the primary account
             field ever appear anywhere else (your own list above, admin review).

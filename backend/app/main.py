@@ -23,7 +23,17 @@ from app.api.routes import (
     host_deposits,
     host_tenancy,
     user_account_settings,
+    external_release,
     external_search,
+    listing_invitations,
+    external_interests_admin,
+    external_interest,
+    source_events,
+    external_discovery_jobs,
+    source_reconcile,
+    provider_certifications,
+    user_oauth,
+    external_location,
     finance,
     guests,
     handoffs,
@@ -236,6 +246,18 @@ app.include_router(verification.router)
 app.include_router(user_verification.router)
 app.include_router(external_search.router)
 app.include_router(external_search.admin_router)
+app.include_router(external_interest.public_router)
+app.include_router(external_interest.user_router)
+app.include_router(external_interests_admin.router)
+app.include_router(listing_invitations.public_router)
+app.include_router(external_release.public_router)
+app.include_router(source_events.router)
+app.include_router(external_discovery_jobs.router)
+app.include_router(source_reconcile.router)
+app.include_router(provider_certifications.router)
+app.include_router(user_oauth.router)
+app.include_router(external_location.router)
+app.include_router(external_release.user_router)
 
 
 @app.get("/health")

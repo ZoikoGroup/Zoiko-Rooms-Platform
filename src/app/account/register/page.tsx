@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useEffect,
   useState,
   type FormEvent,
   type InputHTMLAttributes,
@@ -15,6 +16,9 @@ import { PhoneInputWithCountry } from "@/components/ui/PhoneInputWithCountry";
 import { splitPhoneNumber, validatePhoneWithCountry } from "@/lib/phone-validation";
 import { userLogin, userRegister } from "@/lib/user-auth";
 import { ApiError } from "@/lib/api-client";
+import { PasswordChecklist } from "@/components/ui/PasswordChecklist";
+import { passwordProblems, weakPasswordMessage } from "@/lib/password-policy";
+import { safeNextPath } from "@/lib/safe-next";
 
 const ibmPlexSans = IBM_Plex_Sans({
   subsets: ["latin"],
@@ -211,6 +215,16 @@ function RegisterForm() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  // A visitor who left their email and phone to contact an external provider arrives with them filled in.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const prefillEmail = params.get("email");
+    const prefillPhone = params.get("phone");
+    if (prefillEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(prefillEmail)) setEmail(prefillEmail.slice(0, 254));
+    if (prefillPhone && /^\+?[\d\s()-]{7,20}$/.test(prefillPhone)) setPhone(prefillPhone.startsWith("+") ? prefillPhone : phone);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!fullName.trim() || !email.trim() || !password.trim()) {
@@ -228,8 +242,8 @@ function RegisterForm() {
       setError(phoneValidationMsg);
       return;
     }
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    if (passwordProblems(password, { email, name: fullName }).length > 0) {
+      setError(weakPasswordMessage(password, { email, name: fullName }));
       return;
     }
     setError("");
@@ -240,7 +254,8 @@ function RegisterForm() {
       // A user account is usable immediately -- unlike admins, it needs no approval,
       // so sign straight in and drop the user on their dashboard.
       await userLogin(email.trim(), password);
-      router.push("/account");
+      // Back to the visitor's own search when they came from one (same-site paths only), else their dashboard.
+      router.push(safeNextPath(new URLSearchParams(window.location.search).get("next")));
       router.refresh();
     } catch (err) {
       setError(
@@ -307,7 +322,7 @@ function RegisterForm() {
           name="password"
           type={showPassword ? "text" : "password"}
           label="Password"
-          placeholder="At least 8 characters"
+          placeholder="Create a strong password"
           autoComplete="new-password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
@@ -327,6 +342,8 @@ function RegisterForm() {
             </button>
           }
         />
+
+        <PasswordChecklist password={password} context={{ email, name: fullName }} />
 
         {error && (
           <p

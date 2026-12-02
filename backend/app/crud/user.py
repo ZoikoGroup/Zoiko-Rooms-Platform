@@ -71,6 +71,7 @@ def update_user_profile(db: Session, user: UserAccount, full_name: str, phone: s
 
 def update_user_password(db: Session, user: UserAccount, new_password: str) -> None:
     user.hashed_password = hash_password(new_password)
+    user.has_password = True  # a password the person chose (an account from Google sign-in has none until now)
     user.updated_at = datetime.now(timezone.utc)
     db.commit()
 

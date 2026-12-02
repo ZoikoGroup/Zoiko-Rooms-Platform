@@ -84,6 +84,9 @@ class ExternalCardResult(ExternalCard):
 
     opportunity_id: int | None = Field(default=None, ge=1)
 
+    # Website only: room facts (beds, baths, size, photos). Never the owner or the exact address.
+    room_details: dict[str, Any] | None = None
+
     # Section 15.3 safe-schema fields (alongside the fields above).
     external_opportunity_id: str | None = Field(default=None, max_length=100)
     status: Literal["EXTERNAL_DISCOVERED"] = "EXTERNAL_DISCOVERED"
