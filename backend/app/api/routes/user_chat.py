@@ -16,10 +16,17 @@ from app.crud.audit import log_audit_event
 from app.db.session import get_db
 from app.models.chat import ChatConversation, ChatMessage
 from app.models.user_account import UserAccount
-from app.schemas.chat import ChatConversationRead, ChatMessageRead, ChatSendMessageRequest
+from app.schemas.chat import (
+    ChatConversationRead,
+    ChatMessageRead,
+    ChatSendMessageRequest,
+    ChatTranslateRequest,
+    ChatTranslateResponse,
+)
 from app.services.chat_service import (
     ChatServiceError,
     stream_assistant_reply,
+    translate_texts,
 )
 from app.services.handoff import handoff_requested
 
@@ -110,6 +117,20 @@ def list_messages(
 ):
     conversation = _get_owned_conversation(db, user, conversation_id)
     return [ChatMessageRead.model_validate(m) for m in conversation.messages]
+
+
+@router.post("/translate", response_model=ChatTranslateResponse)
+def translate_messages(payload: ChatTranslateRequest, user: UserAccount = Depends(get_current_user)):
+    """Translate earlier chat messages when the user switches the chat language."""
+    if any(len(t) > 8000 for t in payload.texts):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A message is too long to translate")
+    if not chat_limiter.allow(f"user:{user.id}"):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests. Please wait a moment.")
+    try:
+        return ChatTranslateResponse(texts=translate_texts(payload.texts, payload.language))
+    except ChatServiceError as exc:
+        logger.warning("user chat translate failed: %s", exc.log_detail or exc)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
 
 @router.post("/conversations/{conversation_id}/messages/stream")

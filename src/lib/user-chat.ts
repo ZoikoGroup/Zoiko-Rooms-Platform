@@ -65,6 +65,15 @@ export function deleteUserChatConversation(conversationId: number): Promise<void
   return request<void>(`/api/users/chat/conversations/${conversationId}`, { method: "DELETE" });
 }
 
+/** Translates chat messages into `language` (used when the chat language is switched). */
+export async function translateUserChatTexts(texts: string[], language: string): Promise<string[]> {
+  const result = await request<{ texts: string[] }>("/api/users/chat/translate", {
+    method: "POST",
+    body: JSON.stringify({ texts, language }),
+  });
+  return result.texts;
+}
+
 /** Streams an assistant reply for `content` as UserChatStreamEvent objects. */
 export async function* streamUserChatMessage(
   conversationId: number,
