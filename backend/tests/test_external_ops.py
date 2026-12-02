@@ -1,4 +1,4 @@
-"""Discovery jobs, operator reconcile, audit-chain verification, freshness and the PII guard
+"""Discovery jobs, super admin reconcile, audit-chain verification, freshness and the PII guard
 (ZR-EXT-API-001 SS9, SR-03, SR-10, SR-17, SR-23)."""
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ PHONE = re.compile(r"(?:\+?\d[\s().-]?){9,}")
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.setattr(settings, "public_search_service_token", TOKEN)
-    monkeypatch.setattr(settings, "source_operator_token", "op-token-9999")
     registry._cache = None
     yield
     registry._cache = None
@@ -130,13 +129,20 @@ def _feed_source(db):
     db.commit()
 
 
-def test_reconcile_route_is_off_without_the_operator_token(client, db_session, monkeypatch):
+def _super(db, email="root@test.com"):
+    from tests.conftest import _make_admin, auth_admin_cookie
+
+    return auth_admin_cookie(_make_admin(db, email=email, role="super_admin"))
+
+
+def test_reconcile_route_needs_a_super_admin(client, db_session):
+    from tests.conftest import _make_admin, auth_admin_cookie
+
     _feed_source(db_session)
     url = "/api/external-sources/pf1/reconcile"
-    assert client.post(url, json={"items": []}).status_code == 403
-    assert client.post(url, json={"items": []}, headers={"x-operator-token": "nope"}).status_code == 403
-    monkeypatch.setattr(settings, "source_operator_token", "")
-    assert client.post(url, json={"items": []}, headers={"x-operator-token": ""}).status_code == 403
+    assert client.post(url, json={"items": []}).status_code == 401
+    plain = auth_admin_cookie(_make_admin(db_session, email="plain@test.com", role="admin"))
+    assert client.post(url, json={"items": []}, cookies=plain).status_code == 403
 
 
 def test_reconcile_route_dry_run_then_apply(client, db_session):
@@ -144,13 +150,13 @@ def test_reconcile_route_dry_run_then_apply(client, db_session):
     partner_feed_adapter.ingest_feed(db_session, source_id="pf1", items=[
         {"external_id": "E1", "approx_location": "Leeds", "room_type": "Double room", "exact_address": "1 A St"}])
     db_session.commit()
-    url, h = "/api/external-sources/pf1/reconcile", {"x-operator-token": "op-token-9999"}
-    dry = client.post(url, json={"items": []}, headers=h).json()
+    url, h = "/api/external-sources/pf1/reconcile", {"cookies": _super(db_session)}
+    dry = client.post(url, json={"items": []}, **h).json()
     assert dry["dry_run"] is True and dry["to_remove"] == 1
     assert db_session.query(ExternalOpportunity).count() == 1          # a dry run writes nothing
-    done = client.post(url, json={"items": [], "dry_run": False}, headers=h).json()
+    done = client.post(url, json={"items": [], "dry_run": False}, **h).json()
     assert done["dry_run"] is False and db_session.query(ExternalOpportunity).count() == 0
-    refused = client.post("/api/external-sources/ghost/reconcile", json={"items": []}, headers=h)
+    refused = client.post("/api/external-sources/ghost/reconcile", json={"items": []}, **h)
     assert refused.status_code == 409 and "SOURCE_UNKNOWN" in str(refused.json())
 
 

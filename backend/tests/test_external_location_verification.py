@@ -272,22 +272,33 @@ BASE = "/internal/v1/external-candidates"
 
 
 @pytest.fixture
-def api(client, monkeypatch):
-    monkeypatch.setattr(settings, "source_operator_token", "op-secret-token")
-    keys = iter(range(1000))
+def api(client, db_session):
+    """Calls as a signed-in super admin. ``actor`` is the admin's email: each distinct actor is a distinct account."""
+    from tests.conftest import _make_admin, auth_admin_cookie
 
-    def call(method, path, body=None, *, token="op-secret-token", actor="ops-1"):
-        headers = {"X-Operator-Token": token, "X-Actor": actor}
-        if method == "post":
-            headers["Idempotency-Key"] = f"loc-key-{next(keys):08d}"
-        return client.request(method.upper(), path, json=body, headers=headers)
+    counter = iter(range(1000))
+    admins: dict[str, object] = {}
+
+    def call(method, path, body=None, *, actor="ops-1@test.com", role="super_admin", key=True):
+        headers = {}
+        cookies = None
+        if actor is not None:
+            if (actor, role) not in admins:
+                admins[(actor, role)] = _make_admin(db_session, email=actor if "@" in actor else f"{actor}@test.com", role=role)
+            cookies = auth_admin_cookie(admins[(actor, role)])
+        if key is True and method == "post":
+            headers["Idempotency-Key"] = f"key-{next(counter):08d}"
+        elif isinstance(key, str):
+            headers["Idempotency-Key"] = key
+        return client.request(method.upper(), path, json=body, headers=headers, cookies=cookies)
 
     return call
 
 
-def test_the_location_api_is_closed_without_the_operator_token(api):
-    assert api("get", f"{BASE}/1/location", token="wrong").status_code == 403
-    assert api("post", f"{BASE}/1/location/geocode", {}, token="").status_code == 403
+def test_the_location_api_needs_a_signed_in_super_admin(api):
+    assert api("get", f"{BASE}/1/location", actor=None).status_code == 401
+    assert api("post", f"{BASE}/1/location/geocode", {}, actor=None).status_code == 401
+    assert api("get", f"{BASE}/1/location", actor="plain@test.com", role="admin").status_code == 403
 
 
 def test_the_api_geocodes_records_proof_and_reports_state_without_the_private_point(api, db_session, monkeypatch):

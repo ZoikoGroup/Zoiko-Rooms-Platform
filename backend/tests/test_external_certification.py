@@ -550,19 +550,25 @@ BASE = "/internal/v1/provider-certifications"
 
 
 @pytest.fixture
-def api(client, monkeypatch):
-    monkeypatch.setattr(settings, "source_operator_token", "op-secret-token")
-    counter = iter(range(1000))
+def api(client, db_session):
+    """Calls as a signed-in super admin. ``actor`` is the admin's email: each distinct actor is a distinct account."""
+    from tests.conftest import _make_admin, auth_admin_cookie
 
-    def call(method, path, body=None, *, token="op-secret-token", actor="eng-1", key=True):
-        headers = {"X-Operator-Token": token, "X-Actor": actor}
-        if actor is None:
-            headers.pop("X-Actor")
+    counter = iter(range(1000))
+    admins: dict[str, object] = {}
+
+    def call(method, path, body=None, *, actor="eng-1@test.com", role="super_admin", key=True):
+        headers = {}
+        cookies = None
+        if actor is not None:
+            if (actor, role) not in admins:
+                admins[(actor, role)] = _make_admin(db_session, email=actor if "@" in actor else f"{actor}@test.com", role=role)
+            cookies = auth_admin_cookie(admins[(actor, role)])
         if key is True and method == "post":
             headers["Idempotency-Key"] = f"key-{next(counter):08d}"
         elif isinstance(key, str):
             headers["Idempotency-Key"] = key
-        return client.request(method.upper(), path, json=body, headers=headers)
+        return client.request(method.upper(), path, json=body, headers=headers, cookies=cookies)
 
     return call
 
@@ -572,12 +578,10 @@ def _create(api, **kw):
     return api("post", BASE, body)
 
 
-def test_api_is_closed_without_the_operator_token_or_an_actor(api, monkeypatch):
-    assert api("post", BASE, {}, token="wrong").status_code == 403
-    assert api("get", f"{BASE}/1/evidence", token="").status_code == 403
-    assert api("post", BASE, {}, actor=None).status_code == 400
-    monkeypatch.setattr(settings, "source_operator_token", "")
-    assert api("get", f"{BASE}/1/evidence", token="").status_code == 403  # unset token: the API is off
+def test_api_needs_a_signed_in_super_admin(api):
+    assert api("get", f"{BASE}/1/evidence", actor=None).status_code == 401
+    assert api("post", BASE, {}, actor=None).status_code == 401
+    assert api("get", f"{BASE}/1/evidence", actor="plain@test.com", role="admin").status_code == 403  # no operator role either
 
 
 def test_api_writes_need_an_idempotency_key_and_replay_returns_the_first_result(api, db_session):
@@ -616,8 +620,8 @@ def _api_evidence_and_signatures(api, cid):
     for code in pc.EVIDENCE_CODES:
         assert api("post", f"{BASE}/{cid}/evidence", {"code": code, "artifact_ref": f"v://{code}", "content": code}).status_code == 201
     for i, role in enumerate(pc.SIGNER_ROLES):
-        who = "cto" if role == "GLOBAL_CTO" else f"person-{i}"
-        r = api("post", f"{BASE}/{cid}/signoffs", {"role": role, "signer_ref": who, "decision": "APPROVE", "reference": "ref"})
+        who = "cto@test.com" if role == "GLOBAL_CTO" else f"person-{i}@test.com"
+        r = api("post", f"{BASE}/{cid}/signoffs", {"role": role, "decision": "APPROVE", "reference": "ref"}, actor=who)
         assert r.status_code == 201, r.text
 
 
@@ -633,7 +637,7 @@ def test_api_assessment_reports_what_is_missing(api):
 def test_api_full_flow_to_certified_then_suspend_and_recertify(api):
     cid, _ = _api_ready_cert(api)
     _api_evidence_and_signatures(api, cid)
-    done = api("post", f"{BASE}/{cid}/decision", DECISION, actor="cto")
+    done = api("post", f"{BASE}/{cid}/decision", DECISION, actor="cto@test.com")
     assert done.status_code == 200 and done.json()["lifecycle_state"] == "CERTIFIED"
     view = api("get", f"{BASE}/{cid}/evidence").json()
     assert not view["missing_for_ga"] and not view["missing_signers"] and len(view["manifest"]) == 11
@@ -647,14 +651,14 @@ def test_api_full_flow_to_certified_then_suspend_and_recertify(api):
 
 def test_api_decision_needs_the_ctos_own_signature(api):
     cid, _ = _api_ready_cert(api)
-    early = api("post", f"{BASE}/{cid}/decision", DECISION, actor="cto")
+    early = api("post", f"{BASE}/{cid}/decision", DECISION, actor="cto@test.com")
     assert early.status_code == 409 and early.json()["detail"]["refused"] == "CTO_SIGNATURE_REQUIRED"
 
 
 def test_api_decision_by_someone_other_than_the_signed_cto_is_refused(api):
     cid, _ = _api_ready_cert(api)
     _api_evidence_and_signatures(api, cid)
-    wrong = api("post", f"{BASE}/{cid}/decision", DECISION, actor="someone-else")
+    wrong = api("post", f"{BASE}/{cid}/decision", DECISION, actor="someone-else@test.com")
     assert wrong.status_code == 409 and wrong.json()["detail"]["refused"] == "CTO_SIGNATURE_REQUIRED"
 
 
@@ -665,8 +669,8 @@ def test_api_refuses_unknown_evidence_code(api):
 
 def test_api_refuses_one_signer_for_two_roles(api):
     cid, _ = _api_ready_cert(api)
-    assert api("post", f"{BASE}/{cid}/signoffs", {"role": "QA", "signer_ref": "x", "decision": "APPROVE", "reference": "r"}).status_code == 201
-    clash = api("post", f"{BASE}/{cid}/signoffs", {"role": "SRE", "signer_ref": "x", "decision": "APPROVE", "reference": "r"})
+    assert api("post", f"{BASE}/{cid}/signoffs", {"role": "QA", "decision": "APPROVE", "reference": "r"}, actor="x@test.com").status_code == 201
+    clash = api("post", f"{BASE}/{cid}/signoffs", {"role": "SRE", "decision": "APPROVE", "reference": "r"}, actor="x@test.com")
     assert clash.status_code == 409 and clash.json()["detail"]["refused"] == "SEPARATION_OF_DUTIES"
 
 
@@ -744,7 +748,7 @@ def test_the_frontend_source_ships_no_provider_key():  # C12
 
     src = Path(__file__).resolve().parents[2] / "src"
     assert src.is_dir()
-    known = [settings.rentcast_api_key, settings.domain_api_key, settings.source_operator_token]
+    known = [settings.rentcast_api_key, settings.domain_api_key, ""]
     assert scan_client_sources(src, known) == []
 
 

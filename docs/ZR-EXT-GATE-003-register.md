@@ -55,7 +55,7 @@ Test files are in `backend/tests/`. `cert` = `test_external_certification.py` (n
 
 - Certification object, lifecycle, gates G00-G09, rights matrix (10 capabilities), score, decision classes, E01-E11 manifest, nine signatures with separation of duties, suspend / recertify / triggers: `app/services/provider_certification.py`, `app/models/external_certification.py`, migration `0077_provider_certification`.
 - Atomic activation rule (SS19.3): `evaluate_enable` / `can_enable`. The website gate enforces it when `EXTERNAL_REQUIRE_CERTIFICATION=true` (default false, so nothing disappears before certifications are recorded).
-- Internal API (SS19.1): `/internal/v1/provider-certifications/...` and `/internal/v1/provider-feeds/{id}/health`. Needs `X-Operator-Token` (= `SOURCE_OPERATOR_TOKEN`) and `X-Actor`; writes need `Idempotency-Key` and leave an immutable receipt.
+- Internal API (SS19.1): `/internal/v1/provider-certifications/...` and `/internal/v1/provider-feeds/{id}/health`. Super admin sign-in only (no operator role; the signed-in admin is the actor and signs for themselves); writes need `Idempotency-Key` and leave an immutable receipt. One admin account cannot sign for two functions, so the nine sign-off functions need distinct super admin accounts.
 - Provenance (SS5): environment, classification state, schema fingerprint and ingest job on each observation; `PROD_ELIGIBLE` only from a certified production source.
 - Suppression latency (SS7.1): received / occurred / publicly suppressed timestamps on source events; p95 report.
 - Scheduled job `expire_provider_certifications` (also runs schema-drift, suppression-SLO and cost-anomaly checks via `certification_runtime`).
@@ -83,7 +83,7 @@ A geocode is a claim, not proof a room exists.
 - **Checks:** not found, house-number or country mismatch, ambiguous result, street-level or postal-centroid only (never a pass), missing unit in a multi-unit building (C19, no quota spent), impossible coordinates, and the source's own coordinates more than `EXTERNAL_LOCATION_OUTLIER_METERS` (default 500) from the geocode (C18). An unreachable geocoder is inconclusive, never a pass.
 - **Privacy:** the verified private point is stored encrypted and never returned; the public gets only the approximate location.
 - **One building, one place:** candidates with the same canonical building key whose verified points are far apart are reported as a conflict, never silently merged.
-- **Operator API** (token + actor + idempotency key): `/internal/v1/external-candidates/{id}/location[/geocode|/evidence]`, `/location-summary` (counts by state for the G03 sample). A geocode uses map quota, so it runs only when asked.
+- **Super admin API** (sign-in + idempotency key): `/internal/v1/external-candidates/{id}/location[/geocode|/evidence]`, `/location-summary` (counts by state for the G03 sample). A geocode uses map quota, so it runs only when asked.
 - Admin trust view (`/api/admin/external-search/opportunities/{id}/trust`) now carries the location state and `exactLocationClaimAllowed` (true only when corroborated).
 
 Still needs people or real data: collecting the provider-linked proofs, and the labelled 98% room-precision sample.

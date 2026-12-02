@@ -1,22 +1,21 @@
-"""Operator-only reconcile for a partner-feed source (ZR-EXT-API-001 SS9).
+"""Super admin reconcile for a partner-feed source (ZR-EXT-API-001 SS9).
 
 ``POST /api/external-sources/{source_id}/reconcile`` -- compares the posted full feed with what
-we hold. ``dry_run`` (the default) reports and writes nothing. Needs ``X-Operator-Token`` equal to
-SOURCE_OPERATOR_TOKEN; with that unset the route is off. Not an admin decision route: it moves no
-person's data and approves nothing.
+we hold. ``dry_run`` (the default) reports and writes nothing. Super admin only (no operator
+role). It moves no person's data and approves nothing.
 """
 
 from __future__ import annotations
 
-import hmac
 import time
 from collections import deque
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.api.deps import require_super_admin
+from app.models.admin_user import AdminUser
 from app.db.session import get_db
 from app.services.source_reconcile import ReconcileRefused, reconcile
 
@@ -36,12 +35,8 @@ class ReconcileBody(BaseModel):
 
 @router.post("/{source_id}/reconcile")
 def reconcile_source(
-    source_id: str, body: ReconcileBody, db: Session = Depends(get_db),
-    x_operator_token: str | None = Header(default=None),
+    source_id: str, body: ReconcileBody, db: Session = Depends(get_db), admin: AdminUser = Depends(require_super_admin),
 ) -> dict:
-    expected = settings.source_operator_token
-    if not expected or not x_operator_token or not hmac.compare_digest(x_operator_token, expected):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "OPERATOR_TOKEN_REQUIRED")
     now = time.monotonic()
     while _calls and now - _calls[0] > 60:
         _calls.popleft()

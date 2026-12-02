@@ -1,4 +1,4 @@
-"""Operator API for location-based verification of an external candidate (ZR-EXT-DQ-001 SS7.1).
+"""Super admin API for location-based verification of an external candidate (ZR-EXT-DQ-001 SS7.1).
 
     POST /internal/v1/external-candidates/{id}/location/geocode      geocode the address, record EXACT / FUZZY evidence
     POST /internal/v1/external-candidates/{id}/location/evidence     record a provider-linked proof (authority document,
@@ -6,8 +6,8 @@
     GET  /internal/v1/external-candidates/{id}/location              state, reasons, public precision (no private point)
     GET  /internal/v1/external-candidates/location-summary           counts by state, for the G03 sample
 
-Same access as the certification API: ``X-Operator-Token`` (SOURCE_OPERATOR_TOKEN) and a named ``X-Actor``; writes
-need an ``Idempotency-Key``. A geocode uses map quota, so it only runs when asked.
+Super admin only, like the certification API (the signed-in admin is the actor; no operator role); writes need an
+``Idempotency-Key``. A geocode uses map quota, so it only runs when asked.
 """
 
 from __future__ import annotations

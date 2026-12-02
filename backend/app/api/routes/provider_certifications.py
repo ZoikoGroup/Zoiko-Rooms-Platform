@@ -10,16 +10,17 @@
     POST /internal/v1/provider-certifications/{id}/recertify               never automatic reinstatement
     GET  /internal/v1/provider-feeds/{feed_id}/health                      read-only health and blockers
 
-Service access only: every call needs ``X-Operator-Token`` equal to SOURCE_OPERATOR_TOKEN (the route is
-off while it is unset) and a named ``X-Actor``. Writes need an ``Idempotency-Key`` and leave an immutable
-receipt. This API records evidence and decisions made by the named release owners; it is not a
-user-decision route and it never approves a renter's, host's or provider's own choices.
+Super admin only: every call needs a signed-in super admin session, and the admin's own account is the actor.
+There is no separate operator role. Writes need an ``Idempotency-Key`` and leave an immutable receipt. A
+signature is always the signed-in admin's own (nobody signs for someone else), and one admin account cannot sign
+for two functions (ZR-EXT-GATE-003 SS2.3), so the nine functions need distinct super admin accounts. This API
+records release evidence and decisions; it is not a user-decision route and it never approves a renter's, host's
+or provider's own choices.
 """
 
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 from datetime import datetime
 from typing import Any
@@ -29,7 +30,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.api.deps import require_super_admin
+from app.models.admin_user import AdminUser
 from app.db.session import get_db
 from app.models.external_certification import CertificationReceipt, CertificationSignoff, ProviderCertification
 from app.services import certification_runtime, provider_certification as pc
@@ -44,14 +46,8 @@ class Caller:
         self.actor = actor
 
 
-def caller(x_operator_token: str | None = Header(default=None), x_actor: str | None = Header(default=None)) -> Caller:
-    expected = settings.source_operator_token
-    if not expected or not x_operator_token or not hmac.compare_digest(x_operator_token, expected):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "OPERATOR_TOKEN_REQUIRED")
-    actor = (x_actor or "").strip()
-    if not actor:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "ACTOR_REQUIRED")
-    return Caller(actor[:120])
+def caller(admin: AdminUser = Depends(require_super_admin)) -> Caller:
+    return Caller(str(admin.email)[:120])
 
 
 class CreateBody(BaseModel):
@@ -95,7 +91,6 @@ class EvidenceBody(BaseModel):
 class SignoffBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: str
-    signer_ref: str = Field(min_length=1, max_length=120)
     decision: str
     reference: str = Field(min_length=1, max_length=200)
 
@@ -245,7 +240,7 @@ def signoff(certification_id: int, body: SignoffBody, db: Session = Depends(get_
     cert = _load(db, certification_id)
 
     def run() -> dict:
-        row = pc.sign(db, cert, role=body.role, signer_ref=body.signer_ref, decision=body.decision, reference=body.reference)
+        row = pc.sign(db, cert, role=body.role, signer_ref=who.actor, decision=body.decision, reference=body.reference)
         return {"id": cert.id, "role": row.role, "decision": row.decision, "manifest_hash": row.manifest_hash}
     return _write(db, who, "signoff", certification_id, idempotency_key, body, run)
 
