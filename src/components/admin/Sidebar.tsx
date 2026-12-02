@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   Star,
   Users,
-  UsersRound,
   Wallet,
   X,
 } from "lucide-react";
@@ -43,7 +42,6 @@ const navItems = [
   { href: "/external-rooms", label: "Interested rooms", icon: Globe2 },
   { href: "/trust-safety", label: "Trust & Safety", icon: ShieldCheck },
   { href: "/support", label: "Support", icon: LifeBuoy },
-  { href: "/team", label: "Team", icon: UsersRound },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
