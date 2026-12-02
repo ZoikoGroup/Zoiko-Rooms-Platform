@@ -222,7 +222,15 @@ class RentCastProvider:
             headers={"X-Api-Key": settings.rentcast_api_key, "Accept": "application/json"},
         )
         res.raise_for_status()
-        return self._candidates(res.json())
+        rows = res.json()
+        from app.services import certification_runtime
+
+        # ZR-EXT-GATE-003: report the raw field names (schema drift) and whether the page was full (completeness).
+        certification_runtime.note_fetch(
+            self.source_id, {k for r in rows if isinstance(r, dict) for k in r},
+            rows=len(rows) if isinstance(rows, list) else 0, limit=limit,
+        )
+        return self._candidates(rows)
 
     def manual_search(self, *, city: str, limit: int) -> list[ExternalCandidate]:
         """Listings typed by hand into ``settings.rentcast_manual_file`` (same shape as a RentCast

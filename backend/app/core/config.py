@@ -372,6 +372,10 @@ class Settings(BaseSettings):
     # ZR-EXT-DQ-001 SS9.3: Zoiko Rooms charges only its Listing Fee. Any introduction / referral / fee-sharing
     # model for external inventory stays off in every environment until Legal, Finance and the Founder approve it.
     external_partner_fee_sharing_enabled: bool = False
+    # ZR-EXT-GATE-003: when on, an external source is shown only while an enabling certification for its exact
+    # market and capability exists (default DENY). Off keeps today's behaviour (the source registry and the
+    # kill switches alone decide) so nothing disappears before certifications are recorded; turn it on at go-live.
+    external_require_certification: bool = False
     # ZR-EXT-DQ-001 SS8.1: a provider's "this room is available" confirmation is only good for this long
     # (a proposed default, tuned from measured false-availability). After it, availability is "not confirmed".
     external_availability_confirmation_ttl_seconds: int = 1800

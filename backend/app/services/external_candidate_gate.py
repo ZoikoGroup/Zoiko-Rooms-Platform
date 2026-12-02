@@ -24,6 +24,7 @@ from app.models.external_search import ExternalOpportunity
 from app.services.external_inventory import (
     classify_scope, effective_availability, freshness_label, is_current, is_room_level,
 )
+from app.services.provider_certification import certifications
 from app.services.source_licence import DISPLAY, QUERY, evaluate_use
 from app.services.source_rights_registry import registry
 
@@ -72,6 +73,14 @@ def _reason(card: Any, private: Any, rule: dict[str, Any] | None, now: datetime)
     # from the public site until the kill switch is turned on.
     if str(getattr(card, "source_id", "") or "") == "rentcast" and not settings.rentcast_public_external_cards_enabled:
         return "PUBLIC_CARDS_DISABLED"
+    # ZR-EXT-GATE-003 G00: with certification enforced, a source is shown only while an enabling certification
+    # for its exact market and capabilities exists. Unknown, expired, suspended or off-market means no card.
+    if settings.external_require_certification:
+        source_id = str(getattr(card, "source_id", "") or "")
+        markets = list((rule or {}).get("territories") or []) or [str(getattr(private, "market_code", "") or "")]
+        blockers = certifications.blockers(source_id, markets, now=now)
+        if blockers:
+            return f"NOT_CERTIFIED:{blockers[0]}"
     if private is None:
         return None
     # A lead taken down (reported, withdrawn by its source, or blocked) is never shown (ZR-EXT-DQ-001 SS10.1 SUPPRESSED).

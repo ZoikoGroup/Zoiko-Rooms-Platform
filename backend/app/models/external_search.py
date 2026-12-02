@@ -495,6 +495,9 @@ class SourceEventReceipt(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+    # ZR-EXT-GATE-003 SS7.1: occurred (source clock) vs received vs publicly suppressed.
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    public_suppressed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ExternalOwnerRecord(Base):
@@ -622,6 +625,14 @@ class ExternalObservation(Base):
     source_status: Mapped[str] = mapped_column(String(12), nullable=False, default="ACTIVE")
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # ZR-EXT-GATE-003 SS5.1 provenance. Only a PROD_ELIGIBLE observation may flow to a controlled public surface.
+    source_environment: Mapped[str] = mapped_column(String(20), nullable=False, default="UNKNOWN", server_default="UNKNOWN")
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    classification_state: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="DISCOVERED_UNVERIFIED", server_default="DISCOVERED_UNVERIFIED"
+    )
+    ingest_job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    legal_rights_version: Mapped[str | None] = mapped_column(String(60), nullable=True)
 
 
 class ExternalAvailabilityAssertion(Base):

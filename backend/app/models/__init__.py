@@ -122,6 +122,7 @@ from app.models.rental_payment import (
 )
 from app.models.rental_payment_return import RentalPaymentReturn
 from app.models.document_sequence import DocumentSequence
+from app.models.external_certification import CertificationEvidence, CertificationReceipt, CertificationSignoff, ProviderCertification
 from app.models.external_search import (
     ExternalAvailabilityAssertion,
     ExternalCommercialPolicy,
@@ -152,6 +153,10 @@ from app.models.external_release import (
 )
 
 __all__ = [
+    "CertificationEvidence",
+    "CertificationReceipt",
+    "CertificationSignoff",
+    "ProviderCertification",
     "EmailMessage",
     "DocumentSequence",
     "RentalPaymentReturn",

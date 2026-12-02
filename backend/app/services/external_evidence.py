@@ -19,6 +19,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
+from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -35,11 +36,21 @@ def raw_hash(candidate) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def candidate_field_names() -> list[str]:
+    from app.services.external_providers import ExternalCandidate
+
+    return [f.name for f in dataclasses.fields(ExternalCandidate)]
+
+
 def record_observations(db: Session, source_id: str, candidates: Iterable, now: datetime | None = None) -> int:
     """Append an observation for every room whose content is new. Returns how many rows were added."""
     now = now or datetime.now(timezone.utc)
     added = 0
+    ingest_job = f"ing_{uuid4().hex[:16]}"
     try:
+        from app.services.external_provenance import schema_fingerprint, source_environment
+
+        schema_version = schema_fingerprint(candidate_field_names())
         for cand in candidates:
             listing_id = str(getattr(cand, "external_id", "") or "")[:200]
             if not listing_id:
@@ -57,6 +68,9 @@ def record_observations(db: Session, source_id: str, candidates: Iterable, now: 
             db.add(ExternalObservation(
                 source_id=source_id, source_listing_id=listing_id, raw_hash=digest,
                 source_status="ACTIVE", retrieved_at=now, last_seen_at=now,
+                source_environment=(env := source_environment(source_id, cand)),
+                classification_state="SANDBOX_ONLY" if env == "SANDBOX" else "DISCOVERED_UNVERIFIED",
+                schema_version=schema_version, ingest_job_id=ingest_job,
             ))
             added += 1
         db.flush()

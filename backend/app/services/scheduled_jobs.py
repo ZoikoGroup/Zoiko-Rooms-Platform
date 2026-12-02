@@ -340,6 +340,18 @@ def purge_expired_source_records(db: Session) -> int:
     return purge_expired(db)
 
 
+def expire_provider_certifications(db: Session) -> int:
+    """ZR-EXT-GATE-003 SS15.1/15.3: a certification past its expiry, or whose source licence has expired,
+    is suspended rather than left running."""
+    from app.services import provider_certification
+
+    from app.services import certification_runtime
+
+    checks = certification_runtime.run_checks(db)  # schema drift, suppression SLO, cost anomaly
+    return (provider_certification.expire_due(db) + provider_certification.sweep_licences(db)
+            + checks["drifts"] + checks["slo_breaches"] + checks["cost_alerts"])
+
+
 def remind_hosts_of_unconfirmed_payments(db: Session, *, now: datetime | None = None) -> int:
     """A renter recorded a direct payment and the host hasn't confirmed or
     questioned it after settings.payment_confirmation_reminder_days -- nudge
@@ -511,6 +523,7 @@ JOBS: tuple[tuple[str, Callable[[Session], int]], ...] = (
     ("remind_hosts_to_reconfirm_availability", remind_hosts_to_reconfirm_availability),
     ("purge_stale_external_opportunities", purge_stale_external_opportunities),
     ("purge_expired_source_records", purge_expired_source_records),
+    ("expire_provider_certifications", expire_provider_certifications),
     ("route_pending_termination_reviews", route_pending_termination_reviews),
     ("apply_termination_response_deadlines", apply_termination_response_deadlines),
     ("notify_pending_move_outs", notify_pending_move_outs),

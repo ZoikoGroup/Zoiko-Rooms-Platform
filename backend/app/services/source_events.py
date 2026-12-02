@@ -132,12 +132,14 @@ def apply_event(db: Session, src: SourceRightRegistry, body: bytes) -> str:
 
     opp = _find(db, src.source_id, listing_id)
     occurred = _parse_time(event.get("occurred_at")) or now
+    suppressed_at: datetime | None = None  # ZR-EXT-GATE-003 SS7.1: when the public surfaces stopped showing it
     if opp is None:
         outcome = "unknown_listing"
     elif opp.source_last_seen_at is not None and occurred < _parse_time(opp.source_last_seen_at):
         outcome = "stale_ignored"
     elif etype == REMOVED or data.get("available") is False:
         take_down(db, opp, now)
+        suppressed_at = datetime.now(timezone.utc)
         opp.source_last_seen_at = occurred
         outcome = "applied"
     else:
@@ -157,7 +159,8 @@ def apply_event(db: Session, src: SourceRightRegistry, body: bytes) -> str:
 
     try:
         with db.begin_nested():
-            db.add(SourceEventReceipt(source_id=src.source_id, event_id=event_id, event_type=etype, outcome=outcome, received_at=now))
+            db.add(SourceEventReceipt(source_id=src.source_id, event_id=event_id, event_type=etype, outcome=outcome, received_at=now,
+                                      occurred_at=occurred, public_suppressed_at=suppressed_at))
     except IntegrityError:
         return "duplicate"  # a concurrent delivery of the same event won the race
     log_external_search_event(

@@ -1,0 +1,65 @@
+# ZR-EXT-GATE-003 acceptance register: where each case is tested
+
+Status key: **T** = covered by an automated test, **P** = partly covered (gap named), **H** = needs a human or a real provider (cannot be proven by code).
+Test files are in `backend/tests/`. `cert` = `test_external_certification.py` (new for Document 03).
+
+| Case | Condition | Status | Where |
+|---|---|---|---|
+| C01 | Feed enabled for wrong country | T | cert: market mismatch, registry cross-region |
+| C02 | Unknown new capability | T | cert: unknown capability / not approved |
+| C03 | API schema changed silently | T | cert: the RentCast adapter reports raw field names; the scheduled sweep degrades the certification on drift |
+| C04 | Production licence absent | T | cert: state / no certification; test_source_licence |
+| C05 | Display not licensed, fetch allowed | T | cert |
+| C06 | Photo rights absent | T | cert: DISPLAY_MEDIA right is deny when absent |
+| C07 | Contact use absent | T | cert; test_source_licence (read rights are not contact rights) |
+| C08 | Licence expired | T | cert: expiry sweep + licence sweep; test_source_licence |
+| C09 | Derivative joining forbidden | T | cert: ENRICH / DERIVE are deny when absent. No code path enriches yet. |
+| C10 | Sandbox returns plausible address | T | cert: sandbox / fixture is SANDBOX_ONLY; test_source_events (fixtures rejected) |
+| C11 | Production 200 but synthetic sample | T | cert (same) |
+| C12 | Credential in client build | T | cert: `scan_client_sources` runs over `src/` in the suite and fails on a provider key, key-shaped literal or public secret variable |
+| C13 | listingAgent missing | T | test_external_oc_controls (q06-q08 CONTACT_UNRESOLVED); test_source_events |
+| C14 | Owner address, no authority | T | test_external_owner_lookup; test_external_reachability |
+| C15 | Whole unit classified as room | T | test_external_candidate_gate; test_external_inventory |
+| C16 | Multiple rooms, same property | T | test_external_inventory (canonical key separates rooms) |
+| C17 | Duplicate source IDs / photos | P | test_source_events (same listing, two feeds = one candidate). Duplicate photos are not examined. |
+| C18 | Geocode mismatch | T | test_external_dq_controls (location quality) |
+| C19 | Unit missing flat/bed number | T | test_external_dq_controls (location quality) |
+| C20 | Agent identity valid, no mandate | T | test_external_verification_domains (internalize still requires verified authority); test_external_oc_controls |
+| C21 | Subletter without written right | T | test_external_verification_domains (sublet permission) |
+| C22 | Mandate expired during active room | T | test_external_oc_controls (authority lost) |
+| C23 | Source Active, room let | T | test_external_candidate_gate; test_source_events (removal) |
+| C24 | Provider assertion past TTL | T | test_external_dq_controls |
+| C25 | PMS invalidation, suppress within target | T | test_source_events (removal) + cert: p95 measured and a daily alert is raised when it exceeds 5 minutes |
+| C26 | lastSeen updated, no provider check | T | test_external_dq_controls |
+| C27 | Out-of-order events | T | test_source_events (older event cannot undo newer data) |
+| C28 | Event replay twice | T | test_source_events (replay is idempotent) |
+| C29 | Internal match + external candidates | T | test_web_search_zero_match_proof (internal match never opens external) |
+| C30 | Internal timeout / partial pages | T | test_web_search_zero_match_proof (indeterminate, external skipped) |
+| C31 | Internal complete zero | T | test_web_search_zero_match_proof |
+| C32 | External pages fail after partial success | T | cert: a full or failed page is never reported complete (`last_fetch_complete`, shown in feed health) |
+| C33 | Contact present, marketing channel barred | T | test_external_oc_controls |
+| C34 | Contact suppressed / opted out | T | test_external_oc_controls (q13, q14) |
+| C35 | Provider clicked accept, unsigned | T | test_external_oc_controls_2 (q21); test_provider_agreement_sending |
+| C36 | Fee-sharing not authorized | T | test_external_dq_controls; cert (NEGOTIATE blocked while the switch is off) |
+| C37 | Renter authorizes a different recipient | T | test_external_oc_controls_2 (permission names another provider) |
+| C38 | Consent revoked between queue and send | T | test_external_oc_controls (q28, q37) |
+| C39 | Unapproved fields in payload | T | test_external_oc_controls_2 (lint, field keys) |
+| C40 | Cross-tenant provider access | T | test_external_release_api (wrong provider, other user's case) |
+| C41 | Provider returns 429 | T | test_source_health |
+| C42 | Provider returns 5xx intermittently | T | test_source_health (breaker) |
+| C43 | Fee / cost anomaly | T | cert: `budget_alert` (80%, exhausted, rate anomaly) raises an audit alert; test_source_budget stops calls at the cap |
+| C44 | Kill switch mid-journey | T | cert: suspension throws the source kill switch; outreach re-checks at send time |
+| C45 | Re-enable after revoked licence without approval | T | cert: only `recertify` + a new signed decision re-enables |
+
+## Built for Document 03
+
+- Certification object, lifecycle, gates G00-G09, rights matrix (10 capabilities), score, decision classes, E01-E11 manifest, nine signatures with separation of duties, suspend / recertify / triggers: `app/services/provider_certification.py`, `app/models/external_certification.py`, migration `0077_provider_certification`.
+- Atomic activation rule (SS19.3): `evaluate_enable` / `can_enable`. The website gate enforces it when `EXTERNAL_REQUIRE_CERTIFICATION=true` (default false, so nothing disappears before certifications are recorded).
+- Internal API (SS19.1): `/internal/v1/provider-certifications/...` and `/internal/v1/provider-feeds/{id}/health`. Needs `X-Operator-Token` (= `SOURCE_OPERATOR_TOKEN`) and `X-Actor`; writes need `Idempotency-Key` and leave an immutable receipt.
+- Provenance (SS5): environment, classification state, schema fingerprint and ingest job on each observation; `PROD_ELIGIBLE` only from a certified production source.
+- Suppression latency (SS7.1): received / occurred / publicly suppressed timestamps on source events; p95 report.
+- Scheduled job `expire_provider_certifications` (also runs schema-drift, suppression-SLO and cost-anomaly checks via `certification_runtime`).
+
+## Still needs people or a real provider (not code)
+
+Signed source contract and rights matrix (G01), real production credentials and proof (G02), the 14-day / 200-record sample and labelling (G03-G05), DPIA and country privacy review (G06), commercial / fee-sharing decision (G07), pen test and rollback drill (G08), the CTO decision (G09). Until the evidence exists, the records stay UNKNOWN and nothing is enabled.
