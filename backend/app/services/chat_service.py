@@ -1136,6 +1136,54 @@ def _audit_circumvention(db: Session, actor: Actor, action: str, masks: dict[str
 _REPLY_LANGUAGES = {"DE": "German", "FR": "French", "ES": "Spanish", "PT": "Portuguese"}
 
 
+_TRANSLATE_LANGUAGES = {"EN": "English", **_REPLY_LANGUAGES}
+
+
+def translate_texts(texts: list[str], language: str) -> list[str]:
+    """Translate chat messages into ``language`` (EN/DE/FR/ES/PT).
+
+    Used when the user switches the chat language so earlier messages follow
+    it. Markdown, links, numbers and product names are preserved. Raises
+    ``ChatServiceError`` when the provider fails; the caller keeps the
+    originals in that case.
+    """
+    target = _TRANSLATE_LANGUAGES.get(language)
+    if target is None:
+        raise ChatServiceError("Unsupported language.", log_detail=f"language {language!r}")
+    if not texts:
+        return []
+    client = build_client()
+    system = (
+        f"You are a translation engine. Translate every string in the JSON array the user sends into {target}. "
+        "Keep Markdown formatting, line breaks, URLs, numbers, currency amounts, and proper names such as "
+        "'Zoiko Rooms', 'Ask Zoiko' and 'Room Passport' exactly as written. If a string is already in "
+        f"{target}, return it unchanged. Reply with ONLY a JSON array of strings, the same length and order "
+        "as the input, with no commentary and no code fences."
+    )
+    try:
+        completion = create_completion(
+            client,
+            model=settings.groq_model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": json.dumps(texts, ensure_ascii=False)},
+            ],
+            temperature=0,
+        )
+    except Exception as exc:  # provider / network failure: surface a generic error
+        logger.exception("translation failed: %s", exc)
+        raise ChatServiceError("Couldn't translate the conversation.", log_detail=str(exc)) from exc
+    raw = (completion.choices[0].message.content or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ChatServiceError("Couldn't translate the conversation.", log_detail="non-JSON translation") from exc
+    if not isinstance(parsed, list) or len(parsed) != len(texts) or not all(isinstance(x, str) for x in parsed):
+        raise ChatServiceError("Couldn't translate the conversation.", log_detail="translation shape mismatch")
+    return parsed
+
+
 def stream_assistant_reply(
     db: Session,
     actor: Actor,

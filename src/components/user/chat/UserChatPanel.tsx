@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -29,6 +29,7 @@ import {
   listUserChatMessages,
   listUserChatConversations,
   streamUserChatMessage,
+  translateUserChatTexts,
 } from "@/lib/user-chat";
 import { MarkdownMessage } from "@/components/admin/chat/MarkdownMessage";
 import { AssistantAvatar } from "@/components/chat/AssistantAvatar";
@@ -37,7 +38,12 @@ import { AssistantHome } from "@/components/user/chat/AssistantHome";
 import { AssistantStatus } from "@/components/user/chat/AssistantStatus";
 import { ChatHeaderMenu } from "@/components/user/chat/ChatHeaderMenu";
 import { ChatLanguageMenu } from "@/components/user/chat/ChatLanguageMenu";
-import { CHAT_LANGUAGES, LANGUAGE_CHANGED_NOTE, translateChat, useChatLanguage } from "@/components/user/chat/chat-language";
+import {
+  TRANSLATE_FAILED_NOTE,
+  TRANSLATING_NOTE,
+  useChatLanguage,
+  type ChatLanguage,
+} from "@/components/user/chat/chat-language";
 import { suggestFollowUps } from "@/components/user/chat/follow-ups";
 import {
   DEFAULT_LEAD_SUMMARY,
@@ -130,9 +136,14 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
   const languageButtonRef = useRef<HTMLButtonElement | null>(null);
   const { language, setLanguage, t } = useChatLanguage();
-  // Notes marking where the language was switched; earlier messages are not translated.
-  const [languageNotes, setLanguageNotes] = useState<Array<{ at: number; text: string }>>([]);
-  const messageCountRef = useRef(0);
+  // Earlier messages follow the chat language: each message keeps its original text and
+  // a translation per language, filled in when the language is switched.
+  const [translations, setTranslations] = useState<Record<number, Partial<Record<ChatLanguage, string>>>>({});
+  const translationsRef = useRef(translations);
+  const inflightRef = useRef(new Set<string>());
+  const failedRef = useRef(new Set<string>());
+  const [translating, setTranslating] = useState(false);
+  const [translateFailed, setTranslateFailed] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   // Remembered per browser; this panel only renders client-side once opened.
   const [expanded, setExpanded] = useState(() => typeof window !== "undefined" && readExpanded());
@@ -208,19 +219,63 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
   }, [open]);
 
   useEffect(() => {
-    messageCountRef.current = messages.length;
-  }, [messages]);
+    translationsRef.current = translations;
+  }, [translations]);
 
-  function changeLanguage(code: typeof language) {
-    if (code === language) return;
-    setLanguage(code);
-    if (messageCountRef.current === 0) return;
-    const label = CHAT_LANGUAGES.find((l) => l.code === code)?.label ?? code;
-    setLanguageNotes((prev) => [
-      ...prev,
-      { at: messageCountRef.current, text: `${label} — ${translateChat(code, LANGUAGE_CHANGED_NOTE)}` },
-    ]);
+  /** Text of a message in the chat's current language (original until translated). */
+  const shown = (message: UserChatMessage) => translations[message.id]?.[language] ?? message.content;
+
+  /** Remember the language a new message was written in, so switching back shows it unchanged. */
+  const seedTranslation = (message: UserChatMessage, source?: { lang: ChatLanguage; display?: string }) =>
+    setTranslations((prev) => {
+      const known: Partial<Record<ChatLanguage, string>> = { ...prev[message.id], [source?.lang ?? language]: message.content };
+      if (source?.display && source.display !== message.content) known[language] = source.display;
+      return { ...prev, [message.id]: known };
+    });
+
+  function addMessage(message: UserChatMessage, source?: { lang: ChatLanguage; display?: string }) {
+    setMessages((prev) => [...prev, message]);
+    seedTranslation(message, source);
   }
+
+  // Translate whatever is not yet available in the current language.
+  useEffect(() => {
+    if (!open) return;
+    const pending = messages.filter((m) => {
+      const key = `${m.id}:${language}`;
+      return !translationsRef.current[m.id]?.[language] && !inflightRef.current.has(key) && !failedRef.current.has(key);
+    });
+    if (pending.length === 0) return;
+    pending.forEach((m) => inflightRef.current.add(`${m.id}:${language}`));
+    setTranslating(true);
+    setTranslateFailed(false);
+    let alive = true;
+    (async () => {
+      for (let i = 0; i < pending.length; i += 40) {
+        const batch = pending.slice(i, i + 40);
+        try {
+          const result = await translateUserChatTexts(batch.map((m) => m.content), language);
+          setTranslations((prev) => {
+            const next = { ...prev };
+            batch.forEach((m, index) => {
+              next[m.id] = { ...next[m.id], [language]: result[index] };
+            });
+            return next;
+          });
+        } catch {
+          batch.forEach((m) => failedRef.current.add(`${m.id}:${language}`));
+          setTranslateFailed(true);
+        } finally {
+          batch.forEach((m) => inflightRef.current.delete(`${m.id}:${language}`));
+        }
+      }
+      // Clear whenever nothing is left in flight, even if a newer run of this effect took over.
+      if (inflightRef.current.size === 0) setTranslating(false);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [messages, language, open]);
 
   useEffect(() => {
     if (stickToBottomRef.current) scrollToBottom(!sending);
@@ -252,7 +307,6 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
     setActiveTitle("");
     setIsContinuing(false);
     setMessages([]);
-    setLanguageNotes([]);
     setStreamingText("");
     setToolActivity(null);
     setToolErrors([]);
@@ -349,8 +403,15 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
       setActiveTitle(conversations.find((c) => c.id === id)?.title ?? "");
       setIsContinuing(true);
       setMessages(history);
-      setLanguageNotes([]);
-      setStreamingText("");
+      // Past chats are shown as stored; they are translated only when the language is switched.
+      setTranslations((prev) => {
+        const next = { ...prev };
+        history.forEach((m) => {
+          next[m.id] = { ...next[m.id], [language]: next[m.id]?.[language] ?? m.content };
+        });
+        return next;
+      });
+        setStreamingText("");
       setToolActivity(null);
       setToolErrors([]);
       setError(null);
@@ -374,7 +435,8 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
     }
   }
 
-  async function sendMessage(contentOverride?: string) {
+  /** `source` is for text not written in the chat language (quick questions are English). */
+  async function sendMessage(contentOverride?: string, source?: { lang: ChatLanguage; display?: string }) {
     const content = (contentOverride ?? input).trim();
     if (!content || sending) return;
 
@@ -390,10 +452,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
     setPendingRisk(classifyRisk(content));
     streamBufRef.current = "";
 
-    setMessages((prev) => [
-      ...prev,
-      { id: Date.now(), role: "user", content, createdAt: new Date().toISOString() },
-    ]);
+    addMessage({ id: Date.now(), role: "user", content, createdAt: new Date().toISOString() }, source);
 
     try {
       let conversationId = activeId;
@@ -435,15 +494,12 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
 
       const finalContent = assistantDone || streamBufRef.current;
       if (finalContent.trim()) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: Date.now() + 1,
-            role: "assistant",
-            content: finalContent,
-            createdAt: new Date().toISOString(),
-          },
-        ]);
+        addMessage({
+          id: Date.now() + 1,
+          role: "assistant",
+          content: finalContent,
+          createdAt: new Date().toISOString(),
+        });
       }
       if (
         process.env.NODE_ENV === "development" &&
@@ -575,7 +631,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             open={languageOpen}
             language={language}
             label={t("Language")}
-            onSelect={changeLanguage}
+            onSelect={setLanguage}
             onClose={() => setLanguageOpen(false)}
             triggerRef={languageButtonRef}
           />
@@ -599,7 +655,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
         <div ref={scrollRef} onScroll={handleScroll} className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {messages.length === 0 && !streamingText && (
             <div className="flex flex-col gap-3">
-              <AssistantHome onAsk={(text) => sendMessage(text)} disabled={sending} t={t} />
+              <AssistantHome onAsk={(text) => sendMessage(text, { lang: "EN", display: t(text) })} disabled={sending} t={t} />
               <p className="text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
                 Ask Zoiko is an AI assistant. It can provide information and help you use Zoiko Rooms. It does not make
                 eligibility, compliance, ranking, application, payment, agreement, or tenancy decisions.
@@ -607,12 +663,12 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             </div>
           )}
 
-          {messages.map((message, index) => (
-            <Fragment key={message.id}>
+          {messages.map((message) => (
+            <div key={message.id} className="contents">
             {message.role === "user" ? (
               <div className="flex justify-end">
                 <div className="animate-chat-msg-right max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-primary-700 px-4 py-2.5 text-sm leading-relaxed text-white">
-                  {message.content}
+                  {shown(message)}
                 </div>
               </div>
             ) : (
@@ -620,13 +676,13 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                 <div className="flex items-start gap-2.5">
                   <AssistantAvatar />
                   <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-4 py-2.5 text-sm leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-white/5 dark:text-slate-200 dark:ring-white/10">
-                    <MarkdownMessage content={message.content} />
+                    <MarkdownMessage content={shown(message)} />
                   </div>
                 </div>
                 {synthesis.isSupported && (
                   <div className="ml-9 mt-1 flex">
                     <button
-                      onClick={() => synthesis.speak(String(message.id), message.content)}
+                      onClick={() => synthesis.speak(String(message.id), shown(message))}
                       aria-label={synthesis.speakingId === String(message.id) ? "Stop reading" : "Read aloud"}
                       title={synthesis.speakingId === String(message.id) ? "Stop reading" : "Read aloud"}
                       className={cn(
@@ -646,18 +702,17 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                 )}
               </div>
             )}
-            {languageNotes
-              .filter((note) => note.at === index + 1)
-              .map((note) => (
-                <p
-                  key={note.text + note.at}
-                  className="my-1 rounded-full bg-slate-50 px-3 py-1.5 text-center text-[11px] text-slate-500 dark:bg-white/5 dark:text-slate-400"
-                >
-                  {note.text}
-                </p>
-              ))}
-            </Fragment>
+            </div>
           ))}
+
+          {(translating || translateFailed) && messages.length > 0 && (
+            <p
+              role="status"
+              className="my-1 rounded-full bg-slate-50 px-3 py-1.5 text-center text-[11px] text-slate-500 dark:bg-white/5 dark:text-slate-400"
+            >
+              {translateFailed ? t(TRANSLATE_FAILED_NOTE) : t(TRANSLATING_NOTE)}
+            </p>
+          )}
 
           {!sending && messages.length > 0 && messages[messages.length - 1].role === "assistant" && (
             <div className="animate-chat-fade-slide ml-9 flex flex-wrap gap-1.5">

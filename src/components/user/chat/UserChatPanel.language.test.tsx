@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   listUserChatMessages: vi.fn(),
   deleteUserChatConversation: vi.fn(),
   streamUserChatMessage: vi.fn(),
+  translateUserChatTexts: vi.fn(),
 }));
 vi.mock("@/lib/user-chat", () => api);
 vi.mock("@/hooks/useSpeechSynthesis", () => ({
@@ -22,7 +23,7 @@ vi.mock("@/hooks/useSpeechRecognition", () => ({
 import { UserChatPanel } from "@/components/user/chat/UserChatPanel";
 import { POPULAR_QUESTIONS } from "@/components/user/chat/assistant-home-content";
 import { suggestFollowUps } from "@/components/user/chat/follow-ups";
-import { CHAT_LANGUAGES, translateChat, type ChatLanguage } from "@/components/user/chat/chat-language";
+import { CHAT_LANGUAGES, translateChat, TRANSLATING_NOTE, TRANSLATE_FAILED_NOTE, type ChatLanguage } from "@/components/user/chat/chat-language";
 
 const OTHER = ["DE", "FR", "ES", "PT"] as const;
 const LABEL = Object.fromEntries(CHAT_LANGUAGES.map((l) => [l.code, l.label])) as Record<ChatLanguage, string>;
@@ -83,6 +84,10 @@ describe("UserChatPanel: language and new chats", () => {
     api.listUserChatConversations.mockResolvedValue([]);
     api.createUserChatConversation.mockImplementation(async () => ({ id: ++n, title: "New", createdAt: "", updatedAt: "" }));
     api.streamUserChatMessage.mockImplementation(reply("Hosts are paid after move-in."));
+    // fake translator: tags each text with the target language
+    api.translateUserChatTexts.mockImplementation(async (texts: string[], lang: string) =>
+      texts.map((x) => `[${lang}] ${x.replace(/^\[[A-Z]{2}\] /, "")}`)
+    );
   });
 
   it("BUG-012: opening, and pressing New conversation, creates no conversation", async () => {
@@ -111,50 +116,115 @@ describe("UserChatPanel: language and new chats", () => {
     expect(api.streamUserChatMessage.mock.calls.map((c) => c[0])).toEqual([1, 1]);
   });
 
-  it("BUG-015: no note when switching language on an empty chat", async () => {
+  it("BUG-015: switching language on an empty chat translates nothing", async () => {
     mount();
     await pickLanguage("FR");
-    expect(screen.queryByText(/Langue modifiée/)).toBeNull();
+    expect(api.translateUserChatTexts).not.toHaveBeenCalled();
   });
 
   for (const lang of OTHER) {
-    it(`BUG-015: mid-chat switch to ${lang} adds a ${lang} note and keeps old messages`, async () => {
+    it(`BUG-015: previous messages are translated to ${lang} when the language changes`, async () => {
       mount();
       await ask("How do hosts get paid?");
       await pickLanguage(lang);
-      const note = translateChat(lang, "Language changed. Earlier messages stay in the language they were written in; new replies follow the language you chose.");
-      expect(screen.getByText(`${LABEL[lang]} — ${note}`)).toBeInTheDocument();
-      expect(screen.getByText("How do hosts get paid?")).toBeInTheDocument();
-      expect(screen.getByText("Hosts are paid after move-in.")).toBeInTheDocument();
+      expect(await screen.findByText(`[${lang}] Hosts are paid after move-in.`)).toBeInTheDocument();
+      expect(screen.getByText(`[${lang}] How do hosts get paid?`)).toBeInTheDocument();
+      expect(screen.queryByText("Hosts are paid after move-in.")).toBeNull();
+      expect(api.translateUserChatTexts).toHaveBeenCalledWith(["How do hosts get paid?", "Hosts are paid after move-in."], lang);
     });
   }
 
-  it("BUG-015: the note sits right after the last message, and later replies follow it", async () => {
+  it("BUG-015: switching back shows the original text without another translation call", async () => {
     mount();
     await ask("How do hosts get paid?");
     await pickLanguage("FR");
+    await screen.findByText("[FR] Hosts are paid after move-in.");
+    const calls = api.translateUserChatTexts.mock.calls.length;
+    await pickLanguage("EN");
+    expect(await screen.findByText("Hosts are paid after move-in.")).toBeInTheDocument();
+    expect(screen.getByText("How do hosts get paid?")).toBeInTheDocument();
+    expect(api.translateUserChatTexts.mock.calls.length).toBe(calls);
+    await pickLanguage("FR");
+    expect(await screen.findByText("[FR] Hosts are paid after move-in.")).toBeInTheDocument();
+    expect(api.translateUserChatTexts.mock.calls.length).toBe(calls);
+  });
+
+  it("BUG-015: DE -> FR -> ES keeps translating the whole thread each time", async () => {
+    mount();
+    await ask("How do hosts get paid?");
+    for (const lang of ["DE", "FR", "ES"] as const) {
+      await pickLanguage(lang);
+      expect(await screen.findByText(`[${lang}] Hosts are paid after move-in.`)).toBeInTheDocument();
+      expect(screen.getByText(`[${lang}] How do hosts get paid?`)).toBeInTheDocument();
+    }
+  });
+
+  it("BUG-015: messages sent after the switch are not re-translated and the request uses the new language", async () => {
+    mount();
+    await ask("How do hosts get paid?");
+    await pickLanguage("FR");
+    await screen.findByText("[FR] Hosts are paid after move-in.");
     api.streamUserChatMessage.mockImplementation(reply("Réponse en français."));
     await waitFor(() => expect((screen.getByLabelText("Message Ask Zoiko") as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText("Message Ask Zoiko"), { target: { value: "Et les frais ?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await screen.findAllByText("Réponse en français.");
-    const note = screen.getByText(/Langue modifiée/);
-    const oldReply = screen.getByText("Hosts are paid after move-in.");
-    const newUser = screen.getByText("Et les frais ?");
-    expect(oldReply.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(note.compareDocumentPosition(newUser) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Et les frais ?")).toBeInTheDocument();
+    expect(api.translateUserChatTexts).toHaveBeenCalledTimes(1);
     expect(api.streamUserChatMessage.mock.calls[1][3]).toBe("FR");
+    // and going back to English translates the new French messages too
+    await pickLanguage("EN");
+    expect(await screen.findByText("[EN] Réponse en français.")).toBeInTheDocument();
+    expect(screen.getByText("Hosts are paid after move-in.")).toBeInTheDocument();
   });
 
-  it("BUG-015: re-selecting the active language adds nothing; notes clear on a new conversation", async () => {
+  it("BUG-015: a quick question clicked in German shows in German in the thread", async () => {
+    mount();
+    await pickLanguage("DE");
+    fireEvent.click(screen.getByRole("button", { name: "Wie funktioniert die Verifizierung?" }));
+    await waitFor(() => expect(api.streamUserChatMessage).toHaveBeenCalled());
+    expect(api.streamUserChatMessage.mock.calls[0][1]).toBe("How does verification work?");
+    expect(await screen.findByText("Wie funktioniert die Verifizierung?")).toBeInTheDocument();
+    expect(screen.queryByText("How does verification work?")).toBeNull();
+    await pickLanguage("EN");
+    expect(await screen.findByText("How does verification work?")).toBeInTheDocument();
+  });
+
+  it("BUG-015: a failed translation keeps the original text and says so", async () => {
     mount();
     await ask("How do hosts get paid?");
+    api.translateUserChatTexts.mockRejectedValue(new Error("down"));
     await pickLanguage("FR");
+    expect(await screen.findByText(translateChat("FR", TRANSLATE_FAILED_NOTE))).toBeInTheDocument();
+    expect(screen.getByText("Hosts are paid after move-in.")).toBeInTheDocument();
+  });
+
+  it("BUG-015: a translating notice is shown while the request is in flight", async () => {
+    mount();
+    await ask("How do hosts get paid?");
+    let release!: (v: string[]) => void;
+    api.translateUserChatTexts.mockReturnValue(new Promise<string[]>((r) => (release = r)));
     await pickLanguage("FR");
-    expect(screen.getAllByText(/Langue modifiée/)).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /Plus d'options|More options/ }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Nouvelle conversation/ }));
-    expect(screen.queryByText(/Langue modifiée/)).toBeNull();
+    expect(await screen.findByText(translateChat("FR", TRANSLATING_NOTE))).toBeInTheDocument();
+    release(["Comment ?", "Réponse."]);
+    expect(await screen.findByText("Réponse.")).toBeInTheDocument();
+    expect(screen.queryByText(translateChat("FR", TRANSLATING_NOTE))).toBeNull();
+  });
+
+  it("BUG-015: opening a past conversation does not trigger a translation call", async () => {
+    api.listUserChatConversations.mockResolvedValue([{ id: 9, title: "Old chat", createdAt: "", updatedAt: new Date().toISOString() }]);
+    api.listUserChatMessages.mockResolvedValue([
+      { id: 1, role: "user", content: "Old question", createdAt: "" },
+      { id: 2, role: "assistant", content: "Old answer", createdAt: "" },
+    ]);
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Conversation history" }));
+    fireEvent.click(await screen.findByText("Old chat"));
+    expect(await screen.findByText("Old answer")).toBeInTheDocument();
+    expect(api.translateUserChatTexts).not.toHaveBeenCalled();
+    await pickLanguage("DE");
+    expect(await screen.findByText("[DE] Old answer")).toBeInTheDocument();
+    expect(screen.getByText("[DE] Old question")).toBeInTheDocument();
   });
 
   it("BUG-016: home questions follow the language, both ways (greeting 'Hi' flow)", async () => {
