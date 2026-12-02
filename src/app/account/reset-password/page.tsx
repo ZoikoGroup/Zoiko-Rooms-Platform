@@ -8,6 +8,8 @@ import { Logo } from "@/components/ui/Logo";
 import { Button } from "@/components/ui/Button";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { resetPassword } from "@/lib/user-auth";
+import { PasswordChecklist } from "@/components/ui/PasswordChecklist";
+import { passwordProblems, weakPasswordMessage } from "@/lib/password-policy";
 import { errorMessage } from "@/lib/user-api";
 
 export default function ResetPasswordPage({
@@ -31,8 +33,8 @@ export default function ResetPasswordPage({
       setError("This reset link is missing its token. Request a new one.");
       return;
     }
-    if (newPassword.length < 8) {
-      setError("Password must be at least 8 characters.");
+    if (passwordProblems(newPassword).length > 0) {
+      setError(weakPasswordMessage(newPassword));
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -98,7 +100,7 @@ export default function ResetPasswordPage({
               <h2 className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white">
                 Choose a new password
               </h2>
-              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Use at least 8 characters.</p>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Choose a strong password you don&apos;t use anywhere else.</p>
 
               <form onSubmit={handleSubmit} className="mt-7 space-y-4">
                 <label className="block">
@@ -111,7 +113,7 @@ export default function ResetPasswordPage({
                       type={showPassword ? "text" : "password"}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="At least 8 characters"
+                      placeholder="Create a strong password"
                       autoComplete="new-password"
                       className="w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100"
                     />
@@ -125,6 +127,8 @@ export default function ResetPasswordPage({
                     </button>
                   </div>
                 </label>
+
+                <PasswordChecklist password={newPassword} />
 
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">

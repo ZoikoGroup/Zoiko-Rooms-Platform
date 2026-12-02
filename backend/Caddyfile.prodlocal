@@ -1,0 +1,19 @@
+# Local stand-in for https://app.zoikorooms.com: the site and the API share one address, as in production.
+# `tls internal` = Caddy's own local certificate authority (trusted on this PC by the setup script).
+app.zoikorooms.com {
+	tls internal
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy backend-prod:8000
+	}
+	handle /docs* {
+		reverse_proxy backend-prod:8000
+	}
+	handle /openapi.json {
+		reverse_proxy backend-prod:8000
+	}
+	handle {
+		reverse_proxy frontend-prod:3000
+	}
+}

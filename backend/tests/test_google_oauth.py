@@ -341,11 +341,12 @@ def test_production_checks_the_google_sign_in_settings():
     base = dict(environment="production", jwt_secret="a" * 48, seed_admin_password="a-secure-password-123",
                 cookie_secure=True, field_encryption_key=Fernet.generate_key().decode(), database_url="sqlite://",
                 public_api_url="https://api.zoikorooms.com", frontend_url="https://app.zoikorooms.com")
-    assert Settings(**base).google_oauth_client_id == ""  # off is fine: the button says it is not set up
+    off = Settings(**base, google_oauth_client_id="", google_oauth_client_secret="")  # off is fine: the button says it is not set up
+    assert off.google_oauth_client_id == ""
     ok = Settings(**base, google_oauth_client_id="id", google_oauth_client_secret="secret")
     assert ok.google_oauth_client_id == "id"
     with pytest.raises(ValidationError) as half:
-        Settings(**base, google_oauth_client_id="id")
+        Settings(**base, google_oauth_client_id="id", google_oauth_client_secret="")
     assert "must both be set" in str(half.value)
     with pytest.raises(ValidationError) as local:
         Settings(**{**base, "public_api_url": "http://localhost:8000"}, google_oauth_client_id="id", google_oauth_client_secret="s")

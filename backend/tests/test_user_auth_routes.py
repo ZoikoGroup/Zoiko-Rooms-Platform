@@ -16,7 +16,7 @@ class TestRegister:
     def test_register_creates_a_usable_account(self, client, db_session: Session):
         r = client.post(
             "/api/users/register",
-            json={"email": "reg@test.com", "password": "pw12345", "fullName": "Reg User", "phone": "555"},
+            json={"email": "reg@test.com", "password": "Zr!Strong#2026", "fullName": "Reg User", "phone": "555"},
         )
         assert r.status_code == 201, r.text
         body = r.json()
@@ -35,7 +35,7 @@ class TestRegister:
 
         r = client.post(
             "/api/users/register",
-            json={"email": "dup-route@test.com", "password": "pw12345", "fullName": "Someone Else"},
+            json={"email": "dup-route@test.com", "password": "Zr!Strong#2026", "fullName": "Someone Else"},
         )
         assert r.status_code == 409, r.text
 
@@ -44,11 +44,11 @@ class TestLogin:
     def test_login_with_correct_credentials_sets_cookie_and_returns_profile(self, client, db_session: Session):
         r = client.post(
             "/api/users/register",
-            json={"email": "login@test.com", "password": "correct-pw", "fullName": "Login User"},
+            json={"email": "login@test.com", "password": "Correct#Pw-2026", "fullName": "Login User"},
         )
         assert r.status_code == 201, r.text
 
-        r = client.post("/api/users/login", json={"email": "login@test.com", "password": "correct-pw"})
+        r = client.post("/api/users/login", json={"email": "login@test.com", "password": "Correct#Pw-2026"})
         assert r.status_code == 200, r.text
         assert r.json()["email"] == "login@test.com"
         assert USER_COOKIE in r.cookies
@@ -56,7 +56,7 @@ class TestLogin:
     def test_login_with_wrong_password_is_401(self, client, db_session: Session):
         client.post(
             "/api/users/register",
-            json={"email": "login2@test.com", "password": "correct-pw", "fullName": "Login User 2"},
+            json={"email": "login2@test.com", "password": "Correct#Pw-2026", "fullName": "Login User 2"},
         )
         r = client.post("/api/users/login", json={"email": "login2@test.com", "password": "wrong-pw"})
         assert r.status_code == 401, r.text
@@ -140,12 +140,12 @@ class TestProfileAndPassword:
 
         r = client.put(
             "/api/users/password",
-            json={"currentPassword": "password123", "newPassword": "brand-new-pw"},
+            json={"currentPassword": "password123", "newPassword": "Brand#New-Pw-2026"},
             cookies=auth_user_cookie(user),
         )
         assert r.status_code == 200, r.text
 
-        r = client.post("/api/users/login", json={"email": "chpw2@test.com", "password": "brand-new-pw"})
+        r = client.post("/api/users/login", json={"email": "chpw2@test.com", "password": "Brand#New-Pw-2026"})
         assert r.status_code == 200, r.text
 
 
@@ -175,10 +175,10 @@ class TestForgotAndResetPassword:
         db_session.commit()
         raw_token = create_reset_token(db_session, user)
 
-        r = client.post("/api/users/reset-password", json={"token": raw_token, "newPassword": "reset-new-pw"})
+        r = client.post("/api/users/reset-password", json={"token": raw_token, "newPassword": "Reset#New-Pw-2026"})
         assert r.status_code == 200, r.text
 
-        r = client.post("/api/users/login", json={"email": "resetroute@test.com", "password": "reset-new-pw"})
+        r = client.post("/api/users/login", json={"email": "resetroute@test.com", "password": "Reset#New-Pw-2026"})
         assert r.status_code == 200, r.text
 
     def test_reset_password_rejects_a_short_password(self, client, db_session: Session):
@@ -193,7 +193,7 @@ class TestForgotAndResetPassword:
 
     def test_reset_password_rejects_an_invalid_token(self, client):
         r = client.post(
-            "/api/users/reset-password", json={"token": "not-a-real-token", "newPassword": "whatever-pw"}
+            "/api/users/reset-password", json={"token": "not-a-real-token", "newPassword": "Whatev#er-Pw-2026"}
         )
         assert r.status_code == 400, r.text
 
@@ -209,7 +209,7 @@ class TestForgotAndResetPassword:
         old_cookies = auth_user_cookie(user)
 
         raw_token = create_reset_token(db_session, user)
-        r = client.post("/api/users/reset-password", json={"token": raw_token, "newPassword": "post-reset-pw"})
+        r = client.post("/api/users/reset-password", json={"token": raw_token, "newPassword": "Post#Reset-Pw-2026"})
         assert r.status_code == 200, r.text
 
         r = client.get("/api/users/me", cookies=old_cookies)

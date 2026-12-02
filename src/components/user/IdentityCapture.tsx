@@ -7,6 +7,7 @@ import { documentTypeLabel } from "@/lib/identity-documents";
 import { IdentityDocumentType } from "@/lib/types";
 import { errorMessage } from "@/lib/user-api";
 import { IdentityPack, IdentitySession, submitFaceMatch } from "@/lib/identity";
+import { useObjectUrls } from "@/lib/use-object-urls";
 
 /**
  * Identity check, on Zoiko's own screens: choose the document, photograph it (or upload a clear picture of it) so
@@ -41,21 +42,16 @@ export function IdentityCapture({ session: initial, pack, onSubmitted, onExit }:
   const [documentType, setDocumentType] = useState(initial.documentType || "");
   const [phase, setPhase] = useState<Phase>(initial.documentType ? "document-photo" : "document");
   const [photos, setPhotos] = useState<{ document?: Blob; selfie?: Blob }>({});
-  const [previews, setPreviews] = useState<{ document?: string; selfie?: string }>({});
+  const [previews, setPreview] = useObjectUrls<"document" | "selfie">();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => () => Object.values(previews).forEach((url) => url && URL.revokeObjectURL(url)), [previews]);
 
   const steps: Phase[] = ["document", "document-photo", "selfie", "review"];
   const position = Math.max(0, steps.indexOf(phase));
 
   function keep(kind: "document" | "selfie", photo: Blob) {
     setPhotos((current) => ({ ...current, [kind]: photo }));
-    setPreviews((current) => {
-      if (current[kind]) URL.revokeObjectURL(current[kind]!);
-      return { ...current, [kind]: URL.createObjectURL(photo) };
-    });
+    setPreview(kind, photo);
     setPhase(kind === "document" ? "selfie" : "review");
   }
 

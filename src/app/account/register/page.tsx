@@ -16,6 +16,8 @@ import { PhoneInputWithCountry } from "@/components/ui/PhoneInputWithCountry";
 import { splitPhoneNumber, validatePhoneWithCountry } from "@/lib/phone-validation";
 import { userLogin, userRegister } from "@/lib/user-auth";
 import { ApiError } from "@/lib/api-client";
+import { PasswordChecklist } from "@/components/ui/PasswordChecklist";
+import { passwordProblems, weakPasswordMessage } from "@/lib/password-policy";
 import { safeNextPath } from "@/lib/safe-next";
 
 const ibmPlexSans = IBM_Plex_Sans({
@@ -240,8 +242,8 @@ function RegisterForm() {
       setError(phoneValidationMsg);
       return;
     }
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+    if (passwordProblems(password, { email, name: fullName }).length > 0) {
+      setError(weakPasswordMessage(password, { email, name: fullName }));
       return;
     }
     setError("");
@@ -320,7 +322,7 @@ function RegisterForm() {
           name="password"
           type={showPassword ? "text" : "password"}
           label="Password"
-          placeholder="At least 8 characters"
+          placeholder="Create a strong password"
           autoComplete="new-password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
@@ -340,6 +342,8 @@ function RegisterForm() {
             </button>
           }
         />
+
+        <PasswordChecklist password={password} context={{ email, name: fullName }} />
 
         {error && (
           <p

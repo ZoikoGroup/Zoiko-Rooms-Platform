@@ -25,6 +25,8 @@ import { Modal } from "@/components/ui/Modal";
 import { Loader } from "@/components/ui/Loader";
 import { PhoneInputWithCountry } from "@/components/ui/PhoneInputWithCountry";
 import { changeUserPassword, requestPasswordReset, updateUserProfile } from "@/lib/user-auth";
+import { PasswordChecklist } from "@/components/ui/PasswordChecklist";
+import { passwordProblems, weakPasswordMessage } from "@/lib/password-policy";
 import {
   USER_NOTIFICATIONS_BASE,
   getNotificationPreferences,
@@ -300,7 +302,8 @@ export function UserSettingsManager({
 
   async function submitPassword(e: FormEvent) {
     e.preventDefault();
-    if (newPassword.length < 8) return setModalError("New password must be at least 8 characters.");
+    const personal = { email: user?.email, name: user?.fullName };
+    if (passwordProblems(newPassword, personal).length > 0) return setModalError(weakPasswordMessage(newPassword, personal));
     if (newPassword === oldPassword) return setModalError("New password must be different from your current password.");
     if (newPassword !== confirmPassword) return setModalError("The new passwords don't match.");
     setBusy(true);
@@ -815,12 +818,11 @@ export function UserSettingsManager({
               </div>
             </label>
             <label className="block font-bold">
-              New password (at least 8 characters)
+              New password
               <div className="relative mt-1">
                 <input
                   type={showNewPassword ? "text" : "password"}
                   required
-                  minLength={8}
                   value={newPassword}
                   onChange={(e) => {
                     setNewPassword(e.target.value);
@@ -830,7 +832,7 @@ export function UserSettingsManager({
                   className={cn(
                     inputCls,
                     "mt-0 pr-10",
-                    (modalError.includes("different from your current password") || modalError.includes("8 characters")) &&
+                    (modalError.includes("different from your current password") || modalError.includes("needs:")) &&
                       "border-rose-400 ring-1 ring-rose-400 focus:border-rose-500"
                   )}
                 />
@@ -844,6 +846,7 @@ export function UserSettingsManager({
                 </button>
               </div>
             </label>
+            <PasswordChecklist password={newPassword} context={{ email: user?.email, name: user?.fullName }} />
             <label className="block font-bold">
               Confirm new password
               <div className="relative mt-1">

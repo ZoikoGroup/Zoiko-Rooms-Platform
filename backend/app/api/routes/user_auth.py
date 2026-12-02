@@ -6,6 +6,7 @@ from app.api.deps import USER_COOKIE_NAME, get_current_user
 from app.core.config import settings
 from app.core.mailer import send_password_reset_email, send_signup_email_confirmation_email, send_welcome_email
 from app.core.no_password import require_password
+from app.core.password_policy import require_strong
 from app.core.rate_limit import login_limiter
 from app.core.security import create_access_token, verify_password
 from app.crud import notification as notif_crud
@@ -71,6 +72,8 @@ def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
     """Register a new user account."""
     if get_user_by_email(db, payload.email):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+    # The server decides: the register form can be bypassed, and any password used to be accepted here (BUG-005).
+    require_strong(payload.password, email=payload.email, name=payload.full_name)
 
     try:
         user = create_user(db, payload.email, payload.password, payload.full_name, payload.phone)
@@ -165,8 +168,7 @@ def change_user_password(
     require_password(user)
     if not verify_password(payload.current_password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
-    if len(payload.new_password) < 8:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters")
+    require_strong(payload.new_password, email=user.email, name=user.full_name)
     from app.crud.user_settings import revoke_sessions
 
     update_user_password(db, user, payload.new_password)
@@ -194,8 +196,7 @@ def forgot_password(payload: ForgotPasswordRequest, background: BackgroundTasks,
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     """Consumes a reset token issued by /forgot-password. Every USER session issued
     before this call succeeds is invalidated -- see get_current_user."""
-    if len(payload.new_password) < 8:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters")
+    require_strong(payload.new_password)
     if not reset_password_with_token(db, payload.token, payload.new_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This reset link is invalid or has expired")
     return ForgotPasswordResponse(message="Your password has been reset. You can now sign in.")
