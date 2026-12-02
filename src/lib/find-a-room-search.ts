@@ -61,9 +61,10 @@ export function roomMatchesSearch(room: SearchableRoom, c: SearchCriteria): bool
 
   // A rent limit is in one currency; a room priced in another is compared at the indicative rate,
   // or left out when there is no rate to compare with.
-  if (c.price !== "all") {
+  const price = parsePriceFilter(c.price);
+  if (price.kind !== "all") {
     const rent = convertAmount(room.monthlyRent, room.currency, c.priceCurrency, c.rates);
-    if (rent === null || rent > Number(c.price)) return false;
+    if (rent === null || !rentPasses(rent, price)) return false;
   }
 
   if (c.roomType !== "all" && room.roomType.toLowerCase() !== c.roomType.toLowerCase()) return false;
@@ -136,20 +137,65 @@ export function deriveAccessibility(tags: string[], amenities: string[]): string
 // Price limits: offered in the currency the visitor is looking at.
 // ---------------------------------------------------------------------------
 
-/** Sensible "up to" steps per month, by currency. */
+/** The price filter's value: "all", a number ("up to"), or "above:N" (the last option, for rooms dearer than the
+ *  highest step, so no room is ever out of reach of the filter). */
+export type PriceFilter = { kind: "all" } | { kind: "upto"; limit: number } | { kind: "above"; floor: number };
+
+export function parsePriceFilter(value: string | null | undefined): PriceFilter {
+  const text = (value ?? "all").trim();
+  const above = /^above:(\d{1,9})$/.exec(text);
+  if (above && Number(above[1]) > 0) return { kind: "above", floor: Number(above[1]) };
+  if (/^\d{1,9}$/.test(text) && Number(text) > 0) return { kind: "upto", limit: Number(text) };
+  return { kind: "all" };
+}
+
+export function aboveValue(floor: number): string {
+  return `above:${floor}`;
+}
+
+/** Whether a monthly rent (already in the filter's currency) passes the price filter. */
+export function rentPasses(rent: number, price: PriceFilter): boolean {
+  if (price.kind === "upto") return rent <= price.limit;
+  if (price.kind === "above") return rent > price.floor;
+  return true;
+}
+
+/** Sensible "up to" steps per month, by currency. They reach high enough for the dearest rooms a visitor may see: a US
+ *  room (about $1,500 to $5,000 a month) converted into rupees is over a lakh, so the top steps must go well past it. */
 const PRICE_STEPS: Record<string, number[]> = {
-  INR: [20000, 25000, 30000, 50000, 100000],
-  GBP: [300, 400, 500, 600, 800, 1000],
-  USD: [500, 750, 1000, 1500, 2000],
-  EUR: [500, 750, 1000, 1500, 2000],
-  AED: [1500, 2500, 3500, 5000, 7500],
-  AUD: [600, 900, 1200, 1800, 2500],
-  CAD: [600, 900, 1200, 1800, 2500],
+  INR: [20000, 25000, 30000, 50000, 100000, 150000, 200000, 300000, 500000],
+  GBP: [300, 400, 500, 600, 800, 1000, 1500, 2000, 3000],
+  USD: [500, 750, 1000, 1500, 2000, 3000, 5000],
+  EUR: [500, 750, 1000, 1500, 2000, 3000, 5000],
+  AED: [1500, 2500, 3500, 5000, 7500, 10000, 15000, 20000],
+  AUD: [600, 900, 1200, 1800, 2500, 3500, 5000],
+  CAD: [600, 900, 1200, 1800, 2500, 3500, 5000],
 };
 const FALLBACK_PRICE_STEPS = [500, 1000, 2000, 5000, 10000];
+/** The same ladder in US dollars, used to build steps for a currency that has no table of its own. */
+const USD_LADDER = [500, 750, 1000, 1500, 2000, 3000, 5000];
 
-export function priceStepsFor(currency: string): number[] {
-  return PRICE_STEPS[currency.toUpperCase()] ?? FALLBACK_PRICE_STEPS;
+/** A round number near `value` (1, 1.5, 2, 2.5, 3, 5, 7.5 times a power of ten), so "Up to ¥76,531" reads "Up to ¥75,000". */
+function niceNumber(value: number): number {
+  if (!(value > 0)) return 0;
+  const power = Math.pow(10, Math.floor(Math.log10(value)));
+  const unit = value / power;
+  const nice = [1, 1.5, 2, 2.5, 3, 5, 7.5, 10].reduce((best, n) => (Math.abs(n - unit) < Math.abs(best - unit) ? n : best), 10);
+  return Math.round(nice * power);
+}
+
+/** The "up to" steps to offer in `currency`. A currency with its own table uses it; any other is built from the dollar
+ *  ladder at the indicative rates (so a visitor in, say, Singapore or Japan gets steps that make sense in their own
+ *  money, not a fixed list that tops out at 10,000 and hides every room). Without rates it falls back to a plain list. */
+export function priceStepsFor(currency: string, usdPerUnit?: Record<string, number> | null): number[] {
+  const known = PRICE_STEPS[currency.toUpperCase()];
+  if (known) return known;
+  const rate = usdPerUnit?.[currency.toUpperCase()];
+  if (rate && rate > 0) {
+    const steps = [...new Set(USD_LADDER.map((usd) => niceNumber(usd / rate)).filter((n) => n > 0))].sort((a, b) => a - b);
+    if (steps.length > 0) return steps;
+  }
+  return FALLBACK_PRICE_STEPS;
 }
 
 /** The currency most of these rooms are priced in (ties go to the alphabetically first). */

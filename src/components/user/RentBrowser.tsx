@@ -32,6 +32,8 @@ import {
   deriveFurnishedState,
   convertAmount,
   dominantCurrency,
+  aboveValue,
+  parsePriceFilter,
   priceStepsFor,
   humanizeRoomType,
   compareByRent,
@@ -469,13 +471,22 @@ export function RentBrowser() {
 
   // "Up to £500" -- plus the saved limit itself, if it isn't one of the usual steps.
   const priceOptions = useMemo(() => {
-    const steps = priceStepsFor(priceCurrency);
-    const values = priceFilter !== "all" && !steps.includes(Number(priceFilter)) ? [...steps, Number(priceFilter)].sort((a, b) => a - b) : steps;
+    const steps = priceStepsFor(priceCurrency, rates?.usdPerUnit);
+    const chosen = parsePriceFilter(priceFilter);
+    const saved = chosen.kind === "upto" && !steps.includes(chosen.limit) ? chosen.limit : null;
+    const values = saved !== null ? [...steps, saved].sort((a, b) => a - b) : steps;
+    // The last option: rooms dearer than the highest step, so no room is ever out of reach of the filter.
+    const top = Math.max(...values);
     return [
       { value: "all", label: "Any price" },
       ...values.map((v) => ({ value: String(v), label: `Up to ${formatCurrency(v, priceCurrency)}` })),
+      { value: aboveValue(top), label: `Above ${formatCurrency(top, priceCurrency)}` },
+      // A saved "above" limit from another currency's ladder stays selectable instead of showing a blank dropdown.
+      ...(chosen.kind === "above" && chosen.floor !== top
+        ? [{ value: aboveValue(chosen.floor), label: `Above ${formatCurrency(chosen.floor, priceCurrency)}` }]
+        : []),
     ];
-  }, [priceCurrency, priceFilter]);
+  }, [priceCurrency, priceFilter, rates]);
 
   // With a limit set, rooms in another currency are compared at indicative rates -- or left out when
   // there is no rate for them. Say which, so the visitor isn't surprised.

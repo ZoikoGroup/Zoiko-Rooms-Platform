@@ -1,4 +1,4 @@
-import { convertAmount, humanizeRoomType } from "@/lib/find-a-room-search";
+import { convertAmount, humanizeRoomType, parsePriceFilter, rentPasses } from "@/lib/find-a-room-search";
 import type { RoomCardData } from "@/components/user/ExternalRoomCard";
 
 /**
@@ -70,9 +70,13 @@ export function filterExternalCards<T extends RoomCardData>(cards: T[], f: Exter
   let hiddenByCurrency = 0;
   let out = [...cards];
 
-  if (f.price !== "all" && Number(f.price) > 0) {
-    const limit = Number(f.price);
-    applied.push(`Price up to ${limit.toLocaleString()} ${f.priceCurrency}`);
+  const price = parsePriceFilter(f.price);
+  if (price.kind !== "all") {
+    applied.push(
+      price.kind === "above"
+        ? `Price above ${price.floor.toLocaleString()} ${f.priceCurrency}`
+        : `Price up to ${price.limit.toLocaleString()} ${f.priceCurrency}`,
+    );
     out = out.filter((c) => {
       const rent = rentIn(c, f.priceCurrency, f.rates);
       // A room with no stated rent, or none we can compare, is left out: we cannot say it is within the limit.
@@ -80,7 +84,7 @@ export function filterExternalCards<T extends RoomCardData>(cards: T[], f: Exter
         if (c.rentMonthly != null) hiddenByCurrency += 1;
         return false;
       }
-      return rent <= limit;
+      return rentPasses(rent, price);
     });
   }
 

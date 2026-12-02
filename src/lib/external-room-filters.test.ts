@@ -95,3 +95,25 @@ describe("filterExternalCards", () => {
     expect(hasExternalFilters({ ...NONE, price: "2100" })).toBe(true);
   });
 });
+
+describe("the last price option: above the highest step", () => {
+  it("shows the dearer rooms, so no room is out of reach of the filter", () => {
+    const r = filterExternalCards(ROOMS, { ...NONE, price: "above:2020" });
+    expect(ids(r)).toEqual(["c"]); // only the 5,064 room is above 2,020 (2,020 itself is not "above")
+    expect(r.applied).toEqual(["Price above 2,020 USD"]);
+  });
+
+  it("compares a rupee 'above' limit with dollar rents at the indicative rate", () => {
+    const rates = { USD: 1, INR: 0.012 };
+    const r = filterExternalCards(ROOMS, { ...NONE, price: "above:100000", priceCurrency: "INR", rates });
+    // 100,000 INR = 1,200 USD: rooms dearer than that.
+    expect(ids(r)).toEqual(["a", "c", "d", "e"]);
+  });
+
+  it("leaves out, and counts, rooms it cannot compare for lack of a rate", () => {
+    const mixed = [room("gbp", 700, { currency: "GBP" }), room("usd", 900)];
+    const r = filterExternalCards(mixed, { ...NONE, price: "above:500", rates: { USD: 1 } });
+    expect(ids(r)).toEqual(["usd"]);
+    expect(r.hiddenByCurrency).toBe(1);
+  });
+});
