@@ -66,6 +66,7 @@ def _view(db: Session, interest: svc.Interest) -> dict[str, Any]:
         },
         "owner": owner,
         "location": svc.location_verdict(db, interest),
+        "availability": svc.availability_view(interest),
         "invitation": {"status": last.status, "sent_at": last.sent_at.isoformat()} if last else None,
         "email_invite": {"can_send": email.ok, "blocked_reasons": list(email.reasons), "to": room.contact if "@" in room.contact else None},
         "letter": {"can_prepare": not letter, "blocked_reasons": letter},

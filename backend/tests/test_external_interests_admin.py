@@ -327,7 +327,8 @@ def test_the_message_to_the_customer_is_read_first_and_never_names_the_advertise
     assert _setup.sent == []  # type: ignore[attr-defined]  # reading is not sending
     assert res["can_send"] is True and res["to"] == "buyer@example.test"
     text = " ".join([res["heading"], *res["body_lines"]]).lower()
-    assert "couldn't reach the advertiser" in text and "nothing about you was shared" in text
+    assert "don't have contact details for the owner" in text and "nothing about you was shared" in text
+    assert "stays on file" in text and "can't confirm that the room is still available" in text
     assert "dallas" in text and "$" not in text and "usd 2,020" in text
     for private in ("grand lake", "5500", "dana", "pat example", "mail st", "agent@"):
         assert private not in text
@@ -354,7 +355,7 @@ def test_marking_it_tells_the_customer_once_and_records_it(client, db_session):
 
     from app.models.notification import Notification
     note = db_session.scalar(select(Notification).where(Notification.recipient_user_id == user.id))
-    assert note is not None and "couldn't reach" in note.title.lower()
+    assert note is not None and "can't reach the owner" in note.title.lower()
 
     listed = next(i for i in client.get(BASE, cookies=ck).json()["interests"] if i["key"] == key)
     assert listed["outcome"]["status"] == "UNREACHABLE" and listed["outcome"]["notify_status"] == "SENT"

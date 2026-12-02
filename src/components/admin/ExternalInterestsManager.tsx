@@ -18,6 +18,7 @@ import {
   type InterestStage,
   type InvitationPreview,
   type OwnerLetter,
+  type AvailabilityAnswer,
   type LocationAnswer,
   type LocationVerdict,
   type OwnerLookupInfo,
@@ -87,6 +88,34 @@ const LOCATION_LABEL: Record<LocationVerdict, string> = {
   CANNOT_CONFIRM: "Cannot confirm location",
   NOT_CHECKED: "Location not checked",
 };
+
+const AVAILABILITY_LABEL: Record<AvailabilityAnswer["state"], string> = {
+  CONFIRMED_BY_OWNER: "Owner confirmed available",
+  ADVERTISED: "Advertised, not confirmed",
+  UNAVAILABLE: "No longer available",
+  UNKNOWN: "Availability unknown",
+};
+
+const AVAILABILITY_STYLE: Record<AvailabilityAnswer["state"], string> = {
+  CONFIRMED_BY_OWNER: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+  ADVERTISED: "bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200",
+  UNAVAILABLE: "bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300",
+  UNKNOWN: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+};
+
+/** Whether the room is available for rent. An "active" source listing is only an advert; only the owner can confirm. */
+function AvailabilityLine({ entry }: { entry: InterestEntry }) {
+  const a = entry.availability;
+  return (
+    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60" aria-label="Availability">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Is the room available for rent?</p>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${AVAILABILITY_STYLE[a.state]}`}>{AVAILABILITY_LABEL[a.state]}</span>
+      </div>
+      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{a.text}</p>
+    </div>
+  );
+}
 
 /** Whether the room's location is genuine, in plain words, with a button to run the map check. */
 function LocationLine({ entry, onChanged }: { entry: InterestEntry; onChanged: () => void }) {
@@ -554,6 +583,7 @@ function OpenedEntry({ entry, info, onInfo, onChanged }: {
         </dl>
       </div>
       <LocationLine entry={entry} onChanged={onChanged} />
+      <AvailabilityLine entry={entry} />
       <ContactNotice entry={entry} />
       <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
       <EmailInvite entry={entry} onChanged={onChanged} />

@@ -88,6 +88,12 @@ export interface LocationAnswer {
   saved: boolean;
 }
 
+/** Is the room available for rent? A source's "active" listing is only an advert: only the owner can confirm. */
+export interface AvailabilityAnswer {
+  state: "CONFIRMED_BY_OWNER" | "ADVERTISED" | "UNAVAILABLE" | "UNKNOWN";
+  text: string;
+}
+
 export interface SourcingRoom {
   roomKey: string;
   area: string | null;
@@ -115,6 +121,7 @@ export interface SourcingSummary {
 
 export interface InterestEntry {
   key: string;
+  availability: AvailabilityAnswer;
   location: LocationAnswer;
   contact: ContactResolution;
   stage: InterestStage;
@@ -214,6 +221,7 @@ function toInterest(raw: Json): InterestEntry {
     owner: toOwnerState(raw.owner),
     contact: toContact(raw.contact),
     location: toLocation(raw.location),
+    availability: toAvailability(raw.availability),
     invitation: inv ? { status: String(inv.status ?? ""), sentAt: String(inv.sent_at ?? "") } : null,
     emailInvite: {
       canSend: email.can_send === true,
@@ -226,6 +234,15 @@ function toInterest(raw: Json): InterestEntry {
       canPrepare: letter.can_prepare === true,
       blockedReasons: Array.isArray(letter.blocked_reasons) ? (letter.blocked_reasons as unknown[]).map(String) : [],
     },
+  };
+}
+
+function toAvailability(value: unknown): AvailabilityAnswer {
+  const a = (value && typeof value === "object" ? value : {}) as Json;
+  const state = String(a.state ?? "UNKNOWN");
+  return {
+    state: (["CONFIRMED_BY_OWNER", "ADVERTISED", "UNAVAILABLE", "UNKNOWN"].includes(state) ? state : "UNKNOWN") as AvailabilityAnswer["state"],
+    text: String(a.text ?? "We cannot tell whether this room is available. Only the owner can confirm it."),
   };
 }
 

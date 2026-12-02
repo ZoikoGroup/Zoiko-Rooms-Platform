@@ -383,17 +383,22 @@ def unreachable_message(db: Session, interest: Interest) -> dict[str, Any]:
     rent = f" at {s['rent_text']}" if s["rent_text"] else ""
     lines = [
         f"You showed interest in a {s['room_type'].lower()} in {s['area']}{rent}.",
-        "We tried to take your request further, but we have no way to contact the advertiser of this room, so we could not.",
-        "Nothing about you was shared with the advertiser or with anyone else.",
-        "The room may still be on the market, but we cannot confirm that it is available.",
-        f"You can look at other rooms{' in ' + city if city else ''} on Zoiko Rooms, and save your search so we tell you when matching rooms appear.",
+        "We don't have contact details for the owner of this room yet, so we haven't been able to reach them.",
+        "Nothing about you was shared with the owner or with anyone else.",
+        "We can't confirm that the room is still available.",
     ]
+    if interest.pending is None:
+        lines.append("Your request stays on file in your Zoiko Rooms account.")
+    lines.append(
+        f"In the meantime you can look at other rooms{' in ' + city if city else ''} on Zoiko Rooms, "
+        "and save your search so we tell you when matching rooms appear."
+    )
     if interest.pending is not None:
         lines.append("We no longer keep the email address and phone number you left for this request.")
     base = f"{settings.email_site_url}/find-a-room"
     return {
         "subject": "Zoiko Rooms: an update on the room you asked about",
-        "heading": "We couldn't reach the advertiser of this room",
+        "heading": "We can't reach the owner of this room yet",
         "body_lines": lines,
         "cta_label": f"See rooms in {city}" if city else "See rooms",
         "cta_url": f"{base}?city={quote(city)}" if city else base,
@@ -434,9 +439,9 @@ def mark_unreachable(
         po.provider_response, po.provider_response_at = UNREACHABLE, now  # the customer's request page shows it
     if interest.customer.get("user_id"):
         notify_user(
-            db, int(interest.customer["user_id"]), title="We couldn't reach the advertiser",
-            message=f"We couldn't reach the advertiser of the {s['room_type'].lower()} in {s['area']}. Nothing was shared. "
-                    "Other rooms are on Find a Room.",
+            db, int(interest.customer["user_id"]), title="We can't reach the owner yet",
+            message=f"We don't have contact details for the owner of the {s['room_type'].lower()} in {s['area']} yet. "
+                    "Nothing was shared. Your request stays on file, and other rooms are on Find a Room.",
             notification_type="external_search.update",
             related_entity_type="external_opportunity", related_entity_id=str(interest.opp.id) if interest.opp else "",
         )
@@ -449,6 +454,37 @@ def mark_unreachable(
     )
     db.commit()
     return {"status": UNREACHABLE, "notified_at": now.isoformat(), "to": msg["to"]}
+
+
+# -- is the room available for rent? (ZR-EXT-DQ-001 SS5, SS8) ------------------------------------------------
+
+AVAILABLE_CONFIRMED, UNAVAILABLE, ADVERTISED, AVAILABILITY_UNKNOWN = "CONFIRMED_BY_OWNER", "UNAVAILABLE", "ADVERTISED", "UNKNOWN"
+
+
+def availability_view(interest: Interest, now: datetime | None = None) -> dict[str, Any]:
+    """What we can honestly say about whether the room is available. A source's "active" listing, however recent, is
+    only an advert: only the owner or provider can confirm availability, and that confirmation expires."""
+    from app.services.external_inventory import effective_availability
+
+    now = now or datetime.now(timezone.utc)
+    room = interest.room
+    days = room.get("days_on_market")
+    seen = room.fetched_at
+    opp = interest.opp
+    checked = f" Checked with the source on {seen.date().isoformat()}." if isinstance(seen, datetime) else ""
+    listed = f" It has been listed for about {int(days)} day{'' if int(days) == 1 else 's'}." if isinstance(days, (int, float)) else ""
+    if opp is not None:
+        if opp.listing_status == "INACTIVE" or opp.room_availability == "UNAVAILABLE":
+            return {"state": UNAVAILABLE, "text": "The source or the owner says this room is no longer available."}
+        confirmed = effective_availability(opp.room_availability, opp.availability_confirmed_at,
+                                           settings.external_availability_confirmation_ttl_seconds, now)
+        if confirmed == "VERIFIED_AVAILABLE":
+            return {"state": AVAILABLE_CONFIRMED, "text": "The owner recently confirmed this room is available. Confirm again before going further."}
+    return {
+        "state": ADVERTISED,
+        "text": ("The source lists this room as active, but that does not mean it is available to rent." + listed + checked +
+                 " Only the owner can confirm that it is available."),
+    }
 
 
 # -- is the room's location genuine? (ZR-EXT-DQ-001 SS7.1) ----------------------------------------------------

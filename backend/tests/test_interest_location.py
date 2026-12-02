@@ -102,3 +102,40 @@ def test_the_location_check_is_admin_only_and_leaks_no_address(client, db_sessio
     assert client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}).status_code == 401
     res = client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}, cookies=_ck(db_session))
     assert "Grand Lake" not in res.text and "32.78" not in res.text
+
+
+# -- is the room available for rent? ----------------------------------------------------------------------------
+
+def test_an_active_source_listing_is_only_advertised_never_available(client, db_session):
+    _signed_up(db_session, "a@example.test", "Ann Asker", i=1)
+    entry = client.get(BASE, cookies=_ck(db_session)).json()["interests"][0]
+    assert entry["availability"]["state"] == "ADVERTISED"
+    text = entry["availability"]["text"]
+    assert "does not mean it is available" in text and "Only the owner can confirm" in text and "12 days" in text
+
+
+def test_a_customer_who_has_not_signed_up_gets_the_same_honest_answer(client, db_session):
+    _pending(db_session, "lead@example.test", i=2)
+    entry = next(i for i in client.get(BASE, cookies=_ck(db_session)).json()["interests"] if i["stage"] == "WAITING_SIGNUP")
+    assert entry["availability"]["state"] == "ADVERTISED"
+
+
+def test_a_room_the_source_withdrew_reads_unavailable(client, db_session):
+    _, opp = _signed_up(db_session)
+    opp.listing_status = "INACTIVE"
+    db_session.flush()
+    entry = client.get(BASE, cookies=_ck(db_session)).json()["interests"][0]
+    assert entry["availability"]["state"] == "UNAVAILABLE"
+
+
+def test_a_fresh_owner_confirmation_reads_confirmed_and_a_stale_one_does_not(client, db_session):
+    from datetime import datetime, timedelta, timezone
+
+    _, opp = _signed_up(db_session)
+    opp.room_availability, opp.availability_confirmed_at = "VERIFIED_AVAILABLE", datetime.now(timezone.utc)
+    db_session.flush()
+    ck = _ck(db_session)
+    assert client.get(BASE, cookies=ck).json()["interests"][0]["availability"]["state"] == "CONFIRMED_BY_OWNER"
+    opp.availability_confirmed_at = datetime.now(timezone.utc) - timedelta(hours=3)
+    db_session.flush()
+    assert client.get(BASE, cookies=ck).json()["interests"][0]["availability"]["state"] == "ADVERTISED"

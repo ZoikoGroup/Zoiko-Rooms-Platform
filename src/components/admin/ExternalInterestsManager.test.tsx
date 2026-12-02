@@ -38,7 +38,7 @@ const OWNER = { names: ["Pat Example"], ownerType: "Individual", mailingAddress:
 
 function entry(over: Partial<InterestEntry> = {}): InterestEntry {
   return {
-    key: "opp-1", location: { verdict: "NOT_CHECKED", text: "The location has not been checked yet.", saved: true }, contact: { state: "CONTACT_AVAILABLE", reason: null, reasonText: null, nextStep: null, ownerChecked: false, ownerRecordOnly: false },
+    key: "opp-1", availability: { state: "ADVERTISED", text: "The source lists this room as active, but that does not mean it is available to rent. Only the owner can confirm that it is available." }, location: { verdict: "NOT_CHECKED", text: "The location has not been checked yet.", saved: true }, contact: { state: "CONTACT_AVAILABLE", reason: null, reasonText: null, nextStep: null, ownerChecked: false, ownerRecordOnly: false },
     stage: "REQUESTED", createdAt: "2026-11-29T10:15:00Z", outreachStatus: "PENDING",
     customer: { name: "Bea Buyer", email: "bea@example.test", phone: "+1 2125551234" },
     consent: { message: "Please connect us", fields: ["desired_area", "budget_band"], details: {} },
@@ -277,8 +277,8 @@ describe("ExternalInterestsManager", () => {
 
   describe("when nobody can be reached", () => {
     const MSG: UnreachablePreview = {
-      subject: "Zoiko Rooms: an update on the room you asked about", heading: "We couldn't reach the advertiser of this room",
-      bodyLines: ["You showed interest in a single family in Kingman AZ.", "Nothing about you was shared with the advertiser or with anyone else."],
+      subject: "Zoiko Rooms: an update on the room you asked about", heading: "We can't reach the owner of this room yet",
+      bodyLines: ["You showed interest in a single family in Kingman AZ.", "Nothing about you was shared with the owner or with anyone else."],
       ctaLabel: "See rooms in Kingman", ctaUrl: "https://site.test/find-a-room?city=Kingman", to: "bea@example.test",
       canSend: true, blockedReasons: [],
     };
@@ -295,7 +295,7 @@ describe("ExternalInterestsManager", () => {
       vi.mocked(markUnreachable).mockResolvedValue({ notifiedAt: "2026-11-30T10:00:00Z", to: "bea@example.test" });
       const box = await openIt();
       fireEvent.click(within(box).getByRole("button", { name: /review message to the customer/i }));
-      expect(await within(box).findByText("We couldn't reach the advertiser of this room")).toBeInTheDocument();
+      expect(await within(box).findByText("We can't reach the owner of this room yet")).toBeInTheDocument();
       expect(box.textContent).toContain("Nothing about you was shared");
       expect(box.textContent).toContain("To bea@example.test");
       expect(markUnreachable).not.toHaveBeenCalled(); // reading is not sending
@@ -427,5 +427,29 @@ describe("location genuineness", () => {
     show([entry({ location: { verdict: "GENUINE", text: "Location is genuine: the address exists on the map (building level).", saved: true } })]);
     render(<ExternalInterestsManager />);
     expect(await screen.findByLabelText("Location verdict")).toHaveTextContent("Location genuine");
+  });
+});
+
+describe("availability", () => {
+  it("says an advertised room is not confirmed available and that only the owner can confirm", async () => {
+    show([entry()]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    const box = await screen.findByLabelText("Availability");
+    expect(box).toHaveTextContent("Advertised, not confirmed");
+    expect(box).toHaveTextContent("does not mean it is available to rent");
+    expect(box).toHaveTextContent("Only the owner can confirm");
+  });
+
+  it("shows a room the owner confirmed, and one that is gone", async () => {
+    show([entry({ availability: { state: "CONFIRMED_BY_OWNER", text: "The owner recently confirmed this room is available." } })]);
+    const first = render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    expect(await screen.findByLabelText("Availability")).toHaveTextContent("Owner confirmed available");
+    first.unmount();
+    show([entry({ availability: { state: "UNAVAILABLE", text: "The source or the owner says this room is no longer available." } })]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    expect(await screen.findByLabelText("Availability")).toHaveTextContent("No longer available");
   });
 });
