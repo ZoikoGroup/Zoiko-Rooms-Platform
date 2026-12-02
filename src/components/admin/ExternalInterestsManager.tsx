@@ -128,9 +128,9 @@ function AvailabilityLine({ entry, info, onInfo, onChanged }: {
     }
   }
   return (
-    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60" aria-label="Availability">
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Availability">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Is the room available for rent?</p>
+        <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Is the room available for rent?</p>
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${AVAILABILITY_STYLE[a.state]}`}>{AVAILABILITY_LABEL[a.state]}</span>
       </div>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{a.text}</p>
@@ -180,9 +180,9 @@ function LocationLine({ entry, onChanged, onAnswer }: { entry: InterestEntry; on
     }
   }
   return (
-    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60" aria-label="Location check">
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Location check">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Is the location genuine?</p>
+        <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Is the location genuine?</p>
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${LOCATION_STYLE[answer.verdict]}`}>{LOCATION_LABEL[answer.verdict]}</span>
       </div>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{answer.text}</p>
@@ -252,8 +252,8 @@ function OwnerBlock({ entry, info, status, looking, onLookup }: {
 }) {
   const o = entry.owner.owner;
   return (
-    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60" aria-label="Owner">
-      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Owner (admin only)</p>
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Owner">
+      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Owner (admin only)</p>
       {looking && (
         <p role="status" className="mt-1 flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Looking up the owner...
@@ -350,8 +350,8 @@ function EmailInvite({ entry, onChanged }: { entry: InterestEntry; onChanged: ()
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Email invitation">
-      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Invite by email</p>
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Email invitation">
+      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Invite by email</p>
       {editing ? (
         <form
           className="mt-2 flex flex-wrap items-center gap-2"
@@ -489,8 +489,8 @@ function LetterInvite({ entry, onChanged }: { entry: InterestEntry; onChanged: (
 
   const shown = prepared ?? preview;
   return (
-    <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Letter to the owner">
-      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Invite the owner by letter</p>
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Letter to the owner">
+      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Invite the owner by letter</p>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
         RentCast gives the owner&apos;s name and mailing address but no email or phone, so the owner is reached by a posted
         letter. Staff print it and post it. It carries the owner&apos;s own link, and an opt-out that is honoured.
@@ -592,7 +592,7 @@ function UnreachableBlock({ entry, onChanged }: { entry: InterestEntry; onChange
 
   if (entry.outcome) {
     return (
-      <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Cannot be reached">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Cannot be reached">
         <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
           Marked as cannot be reached. The customer was told on {entry.outcome.notifiedAt?.slice(0, 10) ?? entry.outcome.decidedAt.slice(0, 10)}.
         </p>
@@ -601,8 +601,8 @@ function UnreachableBlock({ entry, onChanged }: { entry: InterestEntry; onChange
   }
   const blocked = entry.unreachableBlockedReasons;
   return (
-    <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Cannot be reached">
-      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">If nobody can be reached about this room</p>
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Cannot be reached">
+      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">If nobody can be reached about this room</p>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
         Don&apos;t leave the customer waiting. Tell them we don&apos;t have contact details for the owner yet (or that the
         room is no longer available), that nothing about them was shared, and where to find other rooms. Nothing is sent
@@ -677,24 +677,59 @@ function OpenedEntry({ entry, info, onInfo, onChanged, onLocation }: {
   }
 
   const room = entry.room;
+  const checks: { label: string; value: string; tone: string }[] = [
+    { label: "Location", value: LOCATION_LABEL[entry.location.verdict], tone: LOCATION_STYLE[entry.location.verdict] },
+    { label: "Availability", value: AVAILABILITY_LABEL[entry.availability.state], tone: AVAILABILITY_STYLE[entry.availability.state] },
+    {
+      label: "Provider contact",
+      value: entry.contact.state === "CONTACT_AVAILABLE" ? "Available" : entry.contact.state === "CONTACT_BLOCKED" ? "Blocked" : "Unresolved",
+      tone: entry.contact.state === "CONTACT_AVAILABLE"
+        ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+        : "bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200",
+    },
+    {
+      label: "Owner",
+      value: entry.owner.owner ? "On record" : entry.owner.checked ? "None on record" : "Not looked up",
+      tone: entry.owner.owner
+        ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+        : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+    },
+  ];
+  const heading = "text-[11px] font-extrabold uppercase tracking-wider text-[#0E2F73] dark:text-blue-300";
   return (
-    <div className="mt-3 space-y-3">
-      <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60">
-        <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">The room ({room.sourceId}) · admin only</p>
-        <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
-          <Field label="Exact address" value={room.exactAddress} />
-          <Field label="Provider" value={room.providerName} />
-          <Field label="Provider contact" value={room.providerContact} />
-          <Field label="Source link" value={room.sourceUrl} />
-        </dl>
+    <div className="mt-4 space-y-4 border-t border-slate-200 pt-4 dark:border-slate-700">
+      <ul aria-label="Status of this request" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {checks.map((k) => (
+          <li key={k.label} className="rounded-xl border border-slate-200 p-2.5 dark:border-slate-700">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{k.label}</p>
+            <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${k.tone}`}>{k.value}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+        <section className="space-y-3" aria-label="Check the room">
+          <h4 className={heading}>1 · Check the room</h4>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900">
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">The room ({room.sourceId}) · admin only</p>
+            <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+              <Field label="Exact address" value={room.exactAddress} />
+              <Field label="Provider" value={room.providerName} />
+              <Field label="Provider contact" value={room.providerContact} />
+              <Field label="Source link" value={room.sourceUrl} />
+            </dl>
+          </div>
+          <LocationLine entry={entry} onChanged={onChanged} onAnswer={onLocation} />
+          <AvailabilityLine entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} />
+        </section>
+        <section className="space-y-3" aria-label="Reach the provider">
+          <h4 className={heading}>2 · Reach the provider</h4>
+          <ContactNotice entry={entry} />
+          <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
+          <EmailInvite entry={entry} onChanged={onChanged} />
+          <LetterInvite entry={entry} onChanged={onChanged} />
+          <UnreachableBlock entry={entry} onChanged={onChanged} />
+        </section>
       </div>
-      <LocationLine entry={entry} onChanged={onChanged} onAnswer={onLocation} />
-      <AvailabilityLine entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} />
-      <ContactNotice entry={entry} />
-      <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
-      <EmailInvite entry={entry} onChanged={onChanged} />
-      <LetterInvite entry={entry} onChanged={onChanged} />
-      <UnreachableBlock entry={entry} onChanged={onChanged} />
     </div>
   );
 }
@@ -717,9 +752,14 @@ function InterestRow({ entry, info, onInfo, onChanged }: {
         }
         details={
           <>
-            <div className="mt-3 rounded-2xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Customer">
+            <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900" aria-label="Customer">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Customer</p>
+                <div className="flex items-center gap-2.5">
+                  <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0E2F73] text-xs font-bold uppercase text-white">
+                    {(c.name || c.email || "?").trim().charAt(0)}
+                  </span>
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Customer</p>
+                </div>
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${STAGE_CLASS[entry.stage]}`}>{STAGE_TEXT[entry.stage]}</span>
               </div>
               <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-3">
@@ -733,14 +773,16 @@ function InterestRow({ entry, info, onInfo, onChanged }: {
               )}
               <p className="mt-1 text-[11px] text-slate-500">{entry.createdAt.slice(0, 16).replace("T", " ")} UTC</p>
             </div>
+            {!open && (
             <p className="mt-2">
               <span aria-label="Location verdict" className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${LOCATION_STYLE[location.verdict]}`}>
                 {LOCATION_LABEL[location.verdict]}
               </span>
             </p>
+            )}
             {entry.outcome && (
-              <p className="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Cannot be reached. The customer was told {(entry.outcome.notifiedAt ?? entry.outcome.decidedAt).slice(0, 10)}.
+              <p role="note" className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                Marked as cannot be reached. The customer was told {(entry.outcome.notifiedAt ?? entry.outcome.decidedAt).slice(0, 10)}.
               </p>
             )}
             {sent && (
