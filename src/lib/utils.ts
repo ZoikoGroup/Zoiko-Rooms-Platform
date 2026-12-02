@@ -124,3 +124,15 @@ export function resolveImageUrl(url: string | undefined | null): string | undefi
   const uploadsPath = url.match(/\/uploads\/[^/?#]+/)?.[0];
   return uploadsPath ? `${API_URL}${uploadsPath}` : url;
 }
+
+/** A place name written the same way everywhere: "SIDMOUTH" and "sidmouth" both read "Sidmouth". Words typed in mixed case
+ *  ("McDonald", "St Albans") are left alone, and two-letter capitals ("TX", "UK", "US") stay capitals. */
+export function formatPlaceName(value: string | null | undefined): string {
+  return (value ?? "").replace(/\p{L}+/gu, (word) => {
+    const upper = word === word.toUpperCase();
+    const lower = word === word.toLowerCase();
+    if (!upper && !lower) return word;
+    if (upper && word.length <= 2) return word;
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  });
+}

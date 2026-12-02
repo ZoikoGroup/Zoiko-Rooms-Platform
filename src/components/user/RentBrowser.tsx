@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { PublicListing, HostedListing } from "@/lib/types";
-import { formatCurrency, resolveImageUrl, todayIsoDate } from "@/lib/utils";
+import { formatCurrency, formatPlaceName, resolveImageUrl, todayIsoDate } from "@/lib/utils";
 import { applyFiltersToParams, filtersFromParams } from "@/lib/find-a-room-filters";
 import {
   availabilityDate,
@@ -468,6 +468,17 @@ export function RentBrowser() {
   ]);
 
   const isZeroState = filteredRooms.length === 0;
+
+  // The rent as the visitor reads it: in the price filter's currency (at the indicative rates), with the room's own
+  // listed amount kept beside it, so the filter (₹) and the cards (£) never disagree by eye. With no rate, the listed
+  // amount is shown as it is.
+  const rentView = (room: { monthlyRent: number; currency: string }): { main: string; listed: string | null } => {
+    const listed = formatCurrency(room.monthlyRent, room.currency);
+    if (room.currency === priceCurrency) return { main: listed, listed: null };
+    const converted = convertAmount(room.monthlyRent, room.currency, priceCurrency, rates?.usdPerUnit);
+    if (converted === null) return { main: listed, listed: null };
+    return { main: `≈ ${formatCurrency(Math.round(converted), priceCurrency)}`, listed };
+  };
 
   // "Up to £500" -- plus the saved limit itself, if it isn't one of the usual steps.
   const priceOptions = useMemo(() => {
@@ -1127,7 +1138,7 @@ export function RentBrowser() {
                         </h3>
                         <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                           <MapPin className="h-3 w-3 text-slate-400" />
-                          <span>Approx. location: {room.area}</span>
+                          <span>Approx. location: {formatPlaceName(room.area)}</span>
                         </p>
                       </div>
 
@@ -1207,10 +1218,10 @@ export function RentBrowser() {
                   <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
                     <div>
                       <p className="font-heading text-lg font-extrabold text-[#0E2F73] dark:text-white">
-                        {formatCurrency(room.monthlyRent, room.currency)}
+                        {rentView(room).main}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        / month · Minimum {room.minStayMonths} months
+                        / month{rentView(room).listed ? ` (listed at ${rentView(room).listed})` : ""} · Minimum {room.minStayMonths} months
                       </p>
                     </div>
 
@@ -1268,7 +1279,7 @@ export function RentBrowser() {
                   </h3>
                   <p className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 mt-1">
                     <MapPin className="h-3.5 w-3.5" />
-                    <span>{drawerRoom.area} · {drawerRoom.city}</span>
+                    <span>{formatPlaceName(drawerRoom.area)} · {formatPlaceName(drawerRoom.city)}</span>
                   </p>
                 </div>
 
@@ -1319,9 +1330,9 @@ export function RentBrowser() {
                     <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
                       Monthly Rent:{" "}
                       <strong className="text-2xl font-extrabold text-[#0E2F73] dark:text-white">
-                        {formatCurrency(drawerRoom.monthlyRent, drawerRoom.currency)}
+                        {rentView(drawerRoom).main}
                       </strong>
-                      <span className="text-xs font-normal"> / month</span>
+                      <span className="text-xs font-normal"> / month{rentView(drawerRoom).listed ? ` (listed at ${rentView(drawerRoom).listed})` : ""}</span>
                     </p>
                     <p className="text-xs text-slate-500">
                       Min stay: {drawerRoom.minStayMonths} months · Available: {drawerRoom.availableDate}
@@ -1534,7 +1545,7 @@ export function RentBrowser() {
                     Apply for {applyModalRoom.title}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {applyModalRoom.area} · {formatCurrency(applyModalRoom.monthlyRent, applyModalRoom.currency)} / month
+                    {formatPlaceName(applyModalRoom.area)} · {formatCurrency(applyModalRoom.monthlyRent, applyModalRoom.currency)} / month
                   </p>
                 </div>
                 <button

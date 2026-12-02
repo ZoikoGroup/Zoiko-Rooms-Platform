@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Clock, ImageOff, MapPin, ShieldAlert } from "lucide-react";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatPlaceName } from "@/lib/utils";
 import { convertAmount } from "@/lib/find-a-room-search";
 import type { WebsiteRoomDetails } from "@/lib/website-external-search";
 
@@ -120,7 +120,7 @@ export function ExternalRoomCard({
   const price = priceView(card, displayCurrency, rates);
   const amount = price.main;
   const title = cardTitle(card);
-  const place = [card.locationCity, card.locationRegion, card.locationCountry].filter(Boolean).join(", ");
+  const place = [formatPlaceName(card.locationCity), card.locationRegion, card.locationCountry].filter(Boolean).join(", ");
 
   return (
     <article
