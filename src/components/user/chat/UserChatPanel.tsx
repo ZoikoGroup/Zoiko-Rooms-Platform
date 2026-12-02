@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -37,7 +37,7 @@ import { AssistantHome } from "@/components/user/chat/AssistantHome";
 import { AssistantStatus } from "@/components/user/chat/AssistantStatus";
 import { ChatHeaderMenu } from "@/components/user/chat/ChatHeaderMenu";
 import { ChatLanguageMenu } from "@/components/user/chat/ChatLanguageMenu";
-import { useChatLanguage } from "@/components/user/chat/chat-language";
+import { CHAT_LANGUAGES, LANGUAGE_CHANGED_NOTE, translateChat, useChatLanguage } from "@/components/user/chat/chat-language";
 import { suggestFollowUps } from "@/components/user/chat/follow-ups";
 import {
   DEFAULT_LEAD_SUMMARY,
@@ -130,6 +130,9 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
   const languageButtonRef = useRef<HTMLButtonElement | null>(null);
   const { language, setLanguage, t } = useChatLanguage();
+  // Notes marking where the language was switched; earlier messages are not translated.
+  const [languageNotes, setLanguageNotes] = useState<Array<{ at: number; text: string }>>([]);
+  const messageCountRef = useRef(0);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   // Remembered per browser; this panel only renders client-side once opened.
   const [expanded, setExpanded] = useState(() => typeof window !== "undefined" && readExpanded());
@@ -205,6 +208,21 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
   }, [open]);
 
   useEffect(() => {
+    messageCountRef.current = messages.length;
+  }, [messages]);
+
+  function changeLanguage(code: typeof language) {
+    if (code === language) return;
+    setLanguage(code);
+    if (messageCountRef.current === 0) return;
+    const label = CHAT_LANGUAGES.find((l) => l.code === code)?.label ?? code;
+    setLanguageNotes((prev) => [
+      ...prev,
+      { at: messageCountRef.current, text: `${label} — ${translateChat(code, LANGUAGE_CHANGED_NOTE)}` },
+    ]);
+  }
+
+  useEffect(() => {
     if (stickToBottomRef.current) scrollToBottom(!sending);
   }, [messages, streamingText, toolActivity, sending, scrollToBottom]);
 
@@ -234,6 +252,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
     setActiveTitle("");
     setIsContinuing(false);
     setMessages([]);
+    setLanguageNotes([]);
     setStreamingText("");
     setToolActivity(null);
     setToolErrors([]);
@@ -330,6 +349,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
       setActiveTitle(conversations.find((c) => c.id === id)?.title ?? "");
       setIsContinuing(true);
       setMessages(history);
+      setLanguageNotes([]);
       setStreamingText("");
       setToolActivity(null);
       setToolErrors([]);
@@ -555,7 +575,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             open={languageOpen}
             language={language}
             label={t("Language")}
-            onSelect={setLanguage}
+            onSelect={changeLanguage}
             onClose={() => setLanguageOpen(false)}
             triggerRef={languageButtonRef}
           />
@@ -579,7 +599,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
         <div ref={scrollRef} onScroll={handleScroll} className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {messages.length === 0 && !streamingText && (
             <div className="flex flex-col gap-3">
-              <AssistantHome onAsk={(text) => sendMessage(text)} disabled={sending} />
+              <AssistantHome onAsk={(text) => sendMessage(text)} disabled={sending} t={t} />
               <p className="text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
                 Ask Zoiko is an AI assistant. It can provide information and help you use Zoiko Rooms. It does not make
                 eligibility, compliance, ranking, application, payment, agreement, or tenancy decisions.
@@ -587,15 +607,16 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             </div>
           )}
 
-          {messages.map((message) =>
-            message.role === "user" ? (
-              <div key={message.id} className="flex justify-end">
+          {messages.map((message, index) => (
+            <Fragment key={message.id}>
+            {message.role === "user" ? (
+              <div className="flex justify-end">
                 <div className="animate-chat-msg-right max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-primary-700 px-4 py-2.5 text-sm leading-relaxed text-white">
                   {message.content}
                 </div>
               </div>
             ) : (
-              <div key={message.id} className="animate-chat-msg-left flex flex-col">
+              <div className="animate-chat-msg-left flex flex-col">
                 <div className="flex items-start gap-2.5">
                   <AssistantAvatar />
                   <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-4 py-2.5 text-sm leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-white/5 dark:text-slate-200 dark:ring-white/10">
@@ -624,8 +645,19 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                   </div>
                 )}
               </div>
-            )
-          )}
+            )}
+            {languageNotes
+              .filter((note) => note.at === index + 1)
+              .map((note) => (
+                <p
+                  key={note.text + note.at}
+                  className="my-1 rounded-full bg-slate-50 px-3 py-1.5 text-center text-[11px] text-slate-500 dark:bg-white/5 dark:text-slate-400"
+                >
+                  {note.text}
+                </p>
+              ))}
+            </Fragment>
+          ))}
 
           {!sending && messages.length > 0 && messages[messages.length - 1].role === "assistant" && (
             <div className="animate-chat-fade-slide ml-9 flex flex-wrap gap-1.5">

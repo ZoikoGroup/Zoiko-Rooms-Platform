@@ -49,7 +49,16 @@ function HeroIllustration() {
 
 /** Home screen shown before the first message (designer mockup): greeting hero,
  *  topic cards and popular questions. Bleeds to the panel edges. */
-export function AssistantHome({ onAsk, disabled = false }: { onAsk: (text: string) => void; disabled?: boolean }) {
+export function AssistantHome({
+  onAsk,
+  disabled = false,
+  t = (text: string) => text,
+}: {
+  onAsk: (text: string) => void;
+  disabled?: boolean;
+  /** Translates a popular question for display (the English text is what gets sent). */
+  t?: (text: string) => string;
+}) {
   const [showAll, setShowAll] = useState(false);
   const questions = showAll ? POPULAR_QUESTIONS : POPULAR_QUESTIONS.slice(0, POPULAR_QUESTIONS_SHOWN);
   const hasMore = POPULAR_QUESTIONS.length > POPULAR_QUESTIONS_SHOWN;
@@ -142,7 +151,7 @@ export function AssistantHome({ onAsk, disabled = false }: { onAsk: (text: strin
                 className="flex items-center gap-2.5 rounded-full border border-slate-200 px-3.5 py-2.5 text-left text-[13px] text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:opacity-60 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
               >
                 <Icon aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-accent-600" strokeWidth={2.2} />
-                <span className="min-w-0 flex-1">{question}</span>
+                <span className="min-w-0 flex-1">{t(question)}</span>
                 <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-900 dark:text-slate-300" />
               </button>
             ))}
