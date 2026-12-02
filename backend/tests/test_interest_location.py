@@ -1,4 +1,5 @@
-"""The admin's Interested rooms page says whether each room's location is genuine (ZR-EXT-DQ-001 SS7.1)."""
+"""The admin's Interested rooms page says whether each room's location is genuine: an address that exists on the map
+(Google) at building level is genuine (ZR-EXT-DQ-001 SS7.1; product decision)."""
 
 from __future__ import annotations
 
@@ -25,9 +26,10 @@ def _geocoder(precision="ROOFTOP", house=None, found=True, country="US"):
 
 # -- the plain-language answer ----------------------------------------------------------------------------------
 
-def test_genuine_needs_the_map_and_the_provider():
+def test_an_address_that_exists_on_the_map_is_genuine():
     assert svc.verdict_for("CORROBORATED", [])["verdict"] == "GENUINE"
-    assert svc.verdict_for("GEOCODED_ONLY", ["LOCATION_UNCONFIRMED"])["verdict"] == "ADDRESS_FOUND"  # a map match alone is not genuine
+    only_map = svc.verdict_for("GEOCODED_ONLY", ["LOCATION_UNCONFIRMED"])
+    assert only_map["verdict"] == "GENUINE" and "exists on the map" in only_map["text"] and "not confirmed the room" in only_map["text"]
     assert svc.verdict_for("UNREVIEWED", [])["verdict"] == "NOT_CHECKED"
 
 
@@ -66,11 +68,12 @@ def test_checking_a_signed_up_room_saves_the_answer(client, db_session, monkeypa
     assert listed[f"opp-{opp.id}"]["location"]["verdict"] == "NOT_GENUINE"  # the list now shows the saved answer
 
 
-def test_an_address_that_matches_the_map_is_found_not_yet_genuine(client, db_session, monkeypatch):
+def test_an_address_that_matches_the_map_is_genuine_but_not_corroborated_for_the_public_label(client, db_session, monkeypatch):
     monkeypatch.setattr(locv, "_default_geocoder", _geocoder("ROOFTOP"))
     _, opp = _signed_up(db_session)
     res = client.post(f"{BASE}/opp-{opp.id}/location-check", json={"confirm": True}, cookies=_ck(db_session)).json()["location"]
-    assert res["verdict"] == "ADDRESS_FOUND"
+    assert res["verdict"] == "GENUINE"
+    assert locv.location_state(db_session, opp)[0] == "GEOCODED_ONLY"  # the public "verified" label still needs a provider proof
 
 
 def test_a_customer_who_has_not_signed_up_gets_an_answer_that_is_not_saved(client, db_session, monkeypatch):

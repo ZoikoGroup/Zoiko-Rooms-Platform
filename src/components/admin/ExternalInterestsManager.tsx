@@ -75,7 +75,7 @@ ${letter.bodyLines.map((l) => `<p>${esc(l)}</p>`).join("")}
 const LOCATION_STYLE: Record<LocationVerdict, string> = {
   GENUINE: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
   NOT_GENUINE: "bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300",
-  ADDRESS_FOUND: "bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200",
+  ADDRESS_FOUND: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
   CANNOT_CONFIRM: "bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200",
   NOT_CHECKED: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
 };

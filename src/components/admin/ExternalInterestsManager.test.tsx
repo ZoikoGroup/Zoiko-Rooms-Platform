@@ -423,10 +423,9 @@ describe("location genuineness", () => {
     expect(panel).toHaveTextContent("Location not genuine");
   });
 
-  it("says a map match alone is not yet genuine, and a genuine room is shown as genuine", async () => {
-    show([entry({ location: { verdict: "ADDRESS_FOUND", text: "The address matches the map, but the provider has not confirmed the room is there yet.", saved: true } })]);
+  it("shows a room whose address exists on the map as genuine", async () => {
+    show([entry({ location: { verdict: "GENUINE", text: "Location is genuine: the address exists on the map (building level).", saved: true } })]);
     render(<ExternalInterestsManager />);
-    expect(await screen.findByLabelText("Location verdict")).toHaveTextContent("Address found, not confirmed");
-    show([entry({ location: { verdict: "GENUINE", text: "Location is genuine", saved: true } })]);
+    expect(await screen.findByLabelText("Location verdict")).toHaveTextContent("Location genuine");
   });
 });

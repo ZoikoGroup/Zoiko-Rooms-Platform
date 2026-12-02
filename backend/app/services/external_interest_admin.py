@@ -479,15 +479,18 @@ def _because(reasons: list[str]) -> str:
 
 
 def verdict_for(state: str, reasons: list[str], *, saved: bool = True) -> dict[str, Any]:
-    """Plain-language answer to "is the location genuine?" from the stored location state. Genuine needs an exact map
-    match AND a provider-linked proof; a map match alone is only "address found"."""
+    """Plain-language answer to "is the location genuine?" from the stored location state.
+
+    Product decision: the admin's answer is based on the address check against the map (Google): an address that
+    matches at building level is a real, available address, so the location is genuine. A provider's own proof is a
+    stronger, separate level that the public "verified" label still needs (the trust state is unchanged)."""
     if state == "CORROBORATED":
         return {"verdict": GENUINE, "text": "Location is genuine: the address matches the map and the provider has confirmed it.", "saved": saved}
+    if state == "GEOCODED_ONLY":
+        return {"verdict": GENUINE, "text": "Location is genuine: the address exists on the map (building level). The provider has not confirmed the room itself yet.", "saved": saved}
     if state in ("FAILED", "DISPUTED"):
         why = _because(reasons)
         return {"verdict": NOT_GENUINE, "text": "Location is not genuine" + (f": {why}." if why else "."), "saved": saved}
-    if state == "GEOCODED_ONLY":
-        return {"verdict": ADDRESS_FOUND, "text": "The address matches the map, but the provider has not confirmed the room is there yet.", "saved": saved}
     if state == "UNRESOLVED":
         why = _because(reasons)
         return {"verdict": CANNOT_CONFIRM, "text": "Cannot confirm the location" + (f": {why}." if why else "."), "saved": saved}
