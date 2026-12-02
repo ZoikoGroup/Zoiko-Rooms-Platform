@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { ExternalInterestsManager, printLetter } from "@/components/admin/ExternalInterestsManager";
@@ -36,7 +36,8 @@ const OWNER = { names: ["Pat Example"], ownerType: "Individual", mailingAddress:
 
 function entry(over: Partial<InterestEntry> = {}): InterestEntry {
   return {
-    key: "opp-1", stage: "REQUESTED", createdAt: "2026-11-29T10:15:00Z", outreachStatus: "PENDING",
+    key: "opp-1", contact: { state: "CONTACT_AVAILABLE", reason: null, reasonText: null, nextStep: null, ownerChecked: false, ownerRecordOnly: false },
+    stage: "REQUESTED", createdAt: "2026-11-29T10:15:00Z", outreachStatus: "PENDING",
     customer: { name: "Bea Buyer", email: "bea@example.test", phone: "+1 2125551234" },
     consent: { message: "Please connect us", fields: ["desired_area", "budget_band"], details: {} },
     room: {
@@ -66,7 +67,10 @@ const LETTER: OwnerLetter = {
 };
 
 const show = (entries: InterestEntry[], info: OwnerLookupInfo = ON) =>
-  vi.mocked(listInterests).mockResolvedValue({ interests: entries, ownerLookup: info });
+  vi.mocked(listInterests).mockResolvedValue({
+    interests: entries, ownerLookup: info,
+    sourcing: { queue: [], coverage: { distinctRooms: 0, rawSourceContact: 0, reachableEmailContact: 0, legallyUsableContact: 0, unresolved: 0, ownerRecordOnly: 0 } },
+  });
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -360,5 +364,45 @@ describe("printLetter", () => {
     expect(win.print).toHaveBeenCalled();
     vi.spyOn(window, "open").mockReturnValue(null);
     expect(printLetter(LETTER)).toBe(false);
+  });
+});
+
+describe("unresolved provider contact (ZR-EXT-OC-002 D02-02)", () => {
+  const UNRESOLVED = { state: "CONTACT_UNRESOLVED" as const, reason: "NO_OWNER_ON_RECORD", ownerChecked: true, ownerRecordOnly: false,
+    reasonText: "The source gave no advertiser contact, and RentCast has no owner on record for this address.",
+    nextStep: "Nothing is sent and no contact is guessed. Route this room to approved partner sourcing." };
+
+  it("says the room is unresolved, why, and what happens next, once it is opened", async () => {
+    show([entry({ contact: UNRESOLVED, owner: { checked: true, owner: null } })]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    const note = await screen.findByRole("note", { name: /contact status/i });
+    expect(note).toHaveTextContent(/no lawful provider contact/i);
+    expect(note).toHaveTextContent(/no owner on record/i);
+    expect(note).toHaveTextContent(/no contact is guessed/i);
+  });
+
+  it("shows no notice when a lawful contact is available", async () => {
+    show([entry()]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    await screen.findByLabelText("Owner");
+    expect(screen.queryByRole("note", { name: /contact status/i })).toBeNull();
+  });
+
+  it("lists the sourcing queue and the four coverage numbers, with no personal data", async () => {
+    vi.mocked(listInterests).mockResolvedValue({
+      interests: [entry({ contact: UNRESOLVED })], ownerLookup: ON,
+      sourcing: {
+        queue: [{ roomKey: "L1", area: "Palmer, MA", roomType: "Apartment", interested: 3, waitingSignup: 1, reason: "NO_OWNER_ON_RECORD", ownerChecked: true }],
+        coverage: { distinctRooms: 4, rawSourceContact: 2, reachableEmailContact: 1, legallyUsableContact: 1, unresolved: 3, ownerRecordOnly: 1 },
+      },
+    });
+    render(<ExternalInterestsManager />);
+    const panel = await screen.findByLabelText("Provider sourcing");
+    expect(panel).toHaveTextContent("Rooms asked about");
+    expect(panel).toHaveTextContent("Lawfully usable now");
+    expect(panel).toHaveTextContent(/Palmer, MA.*3 customers \(1 not signed up yet\)/);
+    expect(panel).not.toHaveTextContent("bea@example.test");
   });
 });

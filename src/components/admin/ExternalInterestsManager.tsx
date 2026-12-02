@@ -18,6 +18,7 @@ import {
   type InvitationPreview,
   type OwnerLetter,
   type OwnerLookupInfo,
+  type SourcingSummary,
   type UnreachablePreview,
 } from "@/lib/external-rooms-admin";
 
@@ -66,6 +67,50 @@ ${letter.bodyLines.map((l) => `<p>${esc(l)}</p>`).join("")}
   w.focus();
   w.print();
   return true;
+}
+
+/** ZR-EXT-OC-002 D02-02: a room with no lawful provider contact is UNRESOLVED. Say so, say why, say what happens next. */
+function ContactNotice({ entry }: { entry: InterestEntry }) {
+  const c = entry.contact;
+  if (c.state === "CONTACT_AVAILABLE") return null;
+  return (
+    <div role="note" aria-label="Contact status" className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+      <p className="font-bold">{c.state === "CONTACT_BLOCKED" ? "Contact blocked" : "No lawful provider contact (unresolved)"}</p>
+      {c.reasonText && <p className="mt-1">{c.reasonText}</p>}
+      {c.nextStep && <p className="mt-1">{c.nextStep}</p>}
+    </div>
+  );
+}
+
+function SourcingPanel({ sourcing }: { sourcing: SourcingSummary }) {
+  const { queue, coverage } = sourcing;
+  if (coverage.distinctRooms === 0) return null;
+  return (
+    <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-700" aria-label="Provider sourcing">
+      <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Provider contact coverage</p>
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600 sm:grid-cols-5 dark:text-slate-300">
+        <div><dt className="text-slate-500">Rooms asked about</dt><dd className="font-bold">{coverage.distinctRooms}</dd></div>
+        <div><dt className="text-slate-500">Source gave a contact</dt><dd className="font-bold">{coverage.rawSourceContact}</dd></div>
+        <div><dt className="text-slate-500">Reachable by email</dt><dd className="font-bold">{coverage.reachableEmailContact}</dd></div>
+        <div><dt className="text-slate-500">Lawfully usable now</dt><dd className="font-bold">{coverage.legallyUsableContact}</dd></div>
+        <div><dt className="text-slate-500">Unresolved</dt><dd className="font-bold">{coverage.unresolved}</dd></div>
+      </dl>
+      {queue.length > 0 && (
+        <div className="mt-3">
+          <p className="text-xs font-bold text-slate-700 dark:text-slate-200">Rooms needing partner sourcing (most asked about first)</p>
+          <ul className="mt-1 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+            {queue.slice(0, 10).map((q) => (
+              <li key={q.roomKey}>
+                {q.area ?? "Unknown area"} · {q.roomType ?? "room"} · {q.interested} customer{q.interested === 1 ? "" : "s"}
+                {q.waitingSignup > 0 ? ` (${q.waitingSignup} not signed up yet)` : ""}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-[11px] text-slate-500">Nothing is sent for these rooms and no contact is guessed.</p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function OwnerBlock({ entry, info, status, looking, onLookup }: {
@@ -448,6 +493,7 @@ function OpenedEntry({ entry, info, onInfo, onChanged }: {
           <Field label="Source link" value={room.sourceUrl} />
         </dl>
       </div>
+      <ContactNotice entry={entry} />
       <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
       <EmailInvite entry={entry} onChanged={onChanged} />
       <LetterInvite entry={entry} onChanged={onChanged} />
@@ -513,6 +559,7 @@ function InterestRow({ entry, info, onInfo, onChanged }: {
 export function ExternalInterestsManager() {
   const [entries, setEntries] = useState<InterestEntry[] | null>(null);
   const [info, setInfo] = useState<OwnerLookupInfo>(NO_LOOKUP);
+  const [sourcing, setSourcing] = useState<SourcingSummary | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -523,6 +570,7 @@ export function ExternalInterestsManager() {
       const listed = await listInterests();
       setEntries(listed.interests);
       setInfo(listed.ownerLookup);
+      setSourcing(listed.sourcing);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -561,6 +609,7 @@ export function ExternalInterestsManager() {
           {error}
         </p>
       )}
+      {sourcing && <SourcingPanel sourcing={sourcing} />}
       {entries && entries.length === 0 && !error && (
         <p className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700">
           No customer has shown interest in an external room yet. They appear here when a visitor clicks Ask Zoiko Rooms to

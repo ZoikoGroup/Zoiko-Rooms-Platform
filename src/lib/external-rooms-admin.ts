@@ -68,8 +68,44 @@ export interface OwnerState {
   owner: StoredOwner | null;
 }
 
+/** ZR-EXT-OC-002 D02-02: can we lawfully reach the provider of this room? UNRESOLVED is a valid end state, not a gap to fill. */
+export interface ContactResolution {
+  state: "CONTACT_AVAILABLE" | "CONTACT_BLOCKED" | "CONTACT_UNRESOLVED";
+  reason: string | null;
+  reasonText: string | null;
+  nextStep: string | null;
+  ownerChecked: boolean;
+  ownerRecordOnly: boolean;
+}
+
+export interface SourcingRoom {
+  roomKey: string;
+  area: string | null;
+  roomType: string | null;
+  interested: number;
+  waitingSignup: number;
+  reason: string | null;
+  ownerChecked: boolean;
+}
+
+/** Contact completeness over distinct interested rooms: four levels, reported separately. null = nothing to measure. */
+export interface ContactCoverage {
+  distinctRooms: number;
+  rawSourceContact: number;
+  reachableEmailContact: number;
+  legallyUsableContact: number;
+  unresolved: number;
+  ownerRecordOnly: number;
+}
+
+export interface SourcingSummary {
+  queue: SourcingRoom[];
+  coverage: ContactCoverage;
+}
+
 export interface InterestEntry {
   key: string;
+  contact: ContactResolution;
   stage: InterestStage;
   createdAt: string;
   outreachStatus: string | null;
@@ -165,6 +201,7 @@ function toInterest(raw: Json): InterestEntry {
       sourceUrl: str(room.source_url),
     },
     owner: toOwnerState(raw.owner),
+    contact: toContact(raw.contact),
     invitation: inv ? { status: String(inv.status ?? ""), sentAt: String(inv.sent_at ?? "") } : null,
     emailInvite: {
       canSend: email.can_send === true,
@@ -180,14 +217,45 @@ function toInterest(raw: Json): InterestEntry {
   };
 }
 
+function toContact(value: unknown): ContactResolution {
+  const c = (value && typeof value === "object" ? value : {}) as Json;
+  const state = String(c.state ?? "CONTACT_UNRESOLVED");
+  return {
+    state: (["CONTACT_AVAILABLE", "CONTACT_BLOCKED", "CONTACT_UNRESOLVED"].includes(state) ? state : "CONTACT_UNRESOLVED") as ContactResolution["state"],
+    reason: str(c.reason),
+    reasonText: str(c.reason_text),
+    nextStep: str(c.next_step),
+    ownerChecked: c.owner_checked === true,
+    ownerRecordOnly: c.owner_record_only === true,
+  };
+}
+
+function toSourcing(value: unknown): SourcingSummary {
+  const s = (value && typeof value === "object" ? value : {}) as Json;
+  const cov = (s.coverage && typeof s.coverage === "object" ? s.coverage : {}) as Json;
+  return {
+    queue: (Array.isArray(s.queue) ? (s.queue as Json[]) : []).map((q) => ({
+      roomKey: String(q.room_key ?? ""), area: str(q.area), roomType: str(q.room_type),
+      interested: Number(q.interested ?? 0), waitingSignup: Number(q.waiting_signup ?? 0),
+      reason: str(q.reason), ownerChecked: q.owner_checked === true,
+    })),
+    coverage: {
+      distinctRooms: Number(cov.distinct_rooms ?? 0), rawSourceContact: Number(cov.raw_source_contact ?? 0),
+      reachableEmailContact: Number(cov.reachable_email_contact ?? 0), legallyUsableContact: Number(cov.legally_usable_contact ?? 0),
+      unresolved: Number(cov.unresolved ?? 0), ownerRecordOnly: Number(cov.owner_record_only ?? 0),
+    },
+  };
+}
+
 const interestPath = (key: string) => `/api/admin/external-interests/${encodeURIComponent(key)}`;
 
 /** Every customer who showed interest in an external room, with the room, owner and invitation options. */
-export async function listInterests(signal?: AbortSignal): Promise<{ interests: InterestEntry[]; ownerLookup: OwnerLookupInfo }> {
+export async function listInterests(signal?: AbortSignal): Promise<{ interests: InterestEntry[]; ownerLookup: OwnerLookupInfo; sourcing: SourcingSummary }> {
   const raw = await request<Json>("/api/admin/external-interests", { signal });
   return {
     interests: (Array.isArray(raw.interests) ? (raw.interests as Json[]) : []).map(toInterest),
     ownerLookup: toLookupInfo(raw.owner_lookup),
+    sourcing: toSourcing(raw.sourcing),
   };
 }
 

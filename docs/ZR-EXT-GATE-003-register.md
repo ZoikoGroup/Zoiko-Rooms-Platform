@@ -63,3 +63,13 @@ Test files are in `backend/tests/`. `cert` = `test_external_certification.py` (n
 ## Still needs people or a real provider (not code)
 
 Signed source contract and rights matrix (G01), real production credentials and proof (G02), the 14-day / 200-record sample and labelling (G03-G05), DPIA and country privacy review (G06), commercial / fee-sharing decision (G07), pen test and rollback drill (G08), the CTO decision (G09). Until the evidence exists, the records stay UNKNOWN and nothing is enabled.
+
+## Unresolved provider contact (ZR-EXT-OC-002 D02-02, ZR-EXT-DQ-001 RC-01/RC-02)
+
+A room whose source gave no lawful contact is `CONTACT_UNRESOLVED` (a valid end state): nothing is sent, nothing is guessed, and an owner name or mailing address is not treated as a contact.
+
+- Admin entry shows the state, the reason (`NO_SOURCE_CONTACT`, `NO_OWNER_ON_RECORD`, `OWNER_ADDRESS_ONLY`, or `POLICY_BLOCKED`) and the next step: `backend/app/services/contact_resolution.py`.
+- Partner-sourcing queue (counts only, most-asked-about first) and four-level contact coverage (any source contact, reachable email, lawfully usable now, unresolved) on the admin Interested rooms page.
+- Renter wording: "We're checking this room with the advertiser"; the unreachable message invites widening the search.
+- The owner **letter by post** is not a default route: it stays blocked unless both the source registry and the market Legal pack allow `POST`.
+- Tests: `backend/tests/test_contact_resolution.py`, `src/components/admin/ExternalInterestsManager.test.tsx`.

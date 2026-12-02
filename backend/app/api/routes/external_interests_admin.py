@@ -18,6 +18,7 @@ from app.api.deps import get_current_admin
 from app.core.correlation import get_correlation_id
 from app.db.session import get_db
 from app.models.admin_user import AdminUser
+from app.services import contact_resolution
 from app.services import external_interest_admin as svc
 from app.services import external_listing_invitation as invites
 from app.services.audit_ext import log_external_search_event
@@ -39,7 +40,14 @@ def _view(db: Session, interest: svc.Interest) -> dict[str, Any]:
     letter = svc.letter_eligibility(db, interest)
     last = invites.last_invitation(db, room.source_id, room.external_id)
     outcome = svc.outcome_for(db, interest)
+    owner = svc.owner_state(db, interest)
+    contact = contact_resolution.resolve(
+        raw_contact=room.contact, email_eligible=email.ok, eligibility_reasons=email.reasons,
+        owner_checked=bool(owner["checked"]), owner_record=owner["owner"] is not None,
+    )
     return {
+        "contact": contact,
+        "room_key": room.external_id,
         "outcome": None if outcome is None else {
             "status": outcome.outcome, "decided_at": outcome.decided_at.isoformat(),
             "notified_at": outcome.notified_at.isoformat() if outcome.notified_at else None,
@@ -56,7 +64,7 @@ def _view(db: Session, interest: svc.Interest) -> dict[str, Any]:
             "source_id": room.source_id, **{k: room.get(k) for k in _ROOM_KEYS},
             "image_urls": [u for u in (room.get("image_urls") or []) if isinstance(u, str) and u.startswith("https://")][:6],
         },
-        "owner": svc.owner_state(db, interest),
+        "owner": owner,
         "invitation": {"status": last.status, "sent_at": last.sent_at.isoformat()} if last else None,
         "email_invite": {"can_send": email.ok, "blocked_reasons": list(email.reasons), "to": room.contact if "@" in room.contact else None},
         "letter": {"can_prepare": not letter, "blocked_reasons": letter},
@@ -80,7 +88,12 @@ def list_interests(
         correlation_id=get_correlation_id(request), reason=f"admin:{admin.id};entries={len(items)}",
     )
     db.commit()
-    return {"interests": [_view(db, i) for i in items], "total": len(items), "owner_lookup": svc.lookup_info()}
+    views = [_view(db, i) for i in items]
+    return {
+        "interests": views, "total": len(items), "owner_lookup": svc.lookup_info(),
+        # ZR-EXT-OC-002 D02-02: unresolved rooms feed partner sourcing; counts only, ranked by interest.
+        "sourcing": {"queue": contact_resolution.sourcing_queue(views), "coverage": contact_resolution.coverage(views)},
+    }
 
 
 class _ConfirmIn(BaseModel):

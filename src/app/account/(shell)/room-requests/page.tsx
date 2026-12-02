@@ -15,7 +15,7 @@ import {
 } from "@/lib/external-search";
 
 const RESPONSE_TEXT: Record<string, string> = {
-  AWAITING_RESPONSE: "Waiting for the provider",
+  AWAITING_RESPONSE: "We're checking this room with the advertiser",
   ACCEPTED: "Provider accepted",
   DECLINED: "Provider declined",
   NO_RESPONSE: "No response",
@@ -143,7 +143,7 @@ function RequestCard({ item, onChange }: { item: RenterRequestView; onChange: (v
           {item.providerResponse === "DECLINED"
             ? "The provider declined. Try another room."
             : item.providerResponse === "UNREACHABLE"
-              ? "We have no way to contact the advertiser of this room, so we couldn't take your request further. Nothing about you was shared. Try another room on Find a Room."
+              ? "We have no way to contact the advertiser of this room, so we couldn't take your request further. Nothing about you was shared. You can widen your search area or try another room on Find a Room."
               : "We'll let you know when the provider responds. Your contact details are not shared."}
         </p>
       )}
