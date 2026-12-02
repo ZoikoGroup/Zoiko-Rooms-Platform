@@ -47,3 +47,6 @@ next-env.d.ts
 # local one-off tooling, not part of the app
 /scripts/
 /backend/q.py
+
+# monthly API request counter (runtime state)
+backend/data/source_usage.json

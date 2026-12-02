@@ -47,6 +47,8 @@ import {
 } from "@/lib/user-api";
 import type { SupportLinkedType, SupportTicket, SupportTicketStatus } from "@/lib/types";
 
+import { SupportCaseRow } from "@/components/user/SupportCaseRow";
+
 export type CaseStatus = "action" | "inreview" | "submitted" | "resolved" | "closed";
 
 export interface SupportCase {
@@ -810,57 +812,14 @@ export function UserHelpSupportManager() {
               <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {cases.slice(0, 3).map((item) => {
                   const conf = STATUS_CONFIG[item.st];
-                  const StatusIcon = conf.icon;
-                  const isAction = item.st === "action";
                   return (
-                    <li
+                    <SupportCaseRow
                       key={item.id}
-                      className={`flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between ${
-                        isAction ? "bg-red-50/30 -mx-3 px-3 rounded-xl dark:bg-red-950/10" : ""
-                      }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-500">
-                            #{item.id}
-                          </span>
-                          <span className="text-sm font-bold text-slate-900 dark:text-white">
-                            {item.t}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{item.link}</p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 sm:justify-end">
-                        <div className="flex flex-col items-start sm:items-end">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${conf.badgeCls}`}
-                          >
-                            <StatusIcon className="h-3 w-3" />
-                            {conf.label}
-                          </span>
-                          <span className="mt-0.5 text-[11px] text-slate-400">
-                            Updated {item.upd}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => navigateTo("case", item.id)}
-                          className={`rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-2xs ${
-                            isAction
-                              ? "bg-red-600 text-white hover:bg-red-700"
-                              : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                          }`}
-                        >
-                          {isAction
-                            ? "Respond"
-                            : item.st === "resolved" || item.st === "closed"
-                            ? "View Resolution"
-                            : "View Case"}
-                        </button>
-                      </div>
-                    </li>
+                      item={item}
+                      status={conf}
+                      variant="home"
+                      onOpen={(id) => navigateTo("case", id)}
+                    />
                   );
                 })}
               </ul>
@@ -1441,57 +1400,14 @@ export function UserHelpSupportManager() {
               <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
                 {filtered.map((item) => {
                   const conf = STATUS_CONFIG[item.st];
-                  const StatusIcon = conf.icon;
-                  const isAction = item.st === "action";
                   return (
-                    <li
+                    <SupportCaseRow
                       key={item.id}
-                      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${
-                        isAction ? "bg-red-50/40 -mx-2 px-2 rounded-xl dark:bg-red-950/10" : ""
-                      }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-500">
-                            #{item.id}
-                          </span>
-                          <span className="text-sm font-bold text-slate-900 dark:text-white">
-                            {item.t}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{item.link}</p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-4 sm:justify-end">
-                        <div className="flex flex-col items-start sm:items-end">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${conf.badgeCls}`}
-                          >
-                            <StatusIcon className="h-3 w-3" />
-                            {conf.label}
-                          </span>
-                          <span className="mt-0.5 text-[11px] text-slate-400">
-                            Updated {item.upd}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => navigateTo("case", item.id)}
-                          className={`rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-2xs ${
-                            isAction
-                              ? "bg-red-600 text-white hover:bg-red-700"
-                              : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                          }`}
-                        >
-                          {isAction
-                            ? "Respond"
-                            : item.st === "resolved" || item.st === "closed"
-                            ? "View Resolution"
-                            : "View Case"}
-                        </button>
-                      </div>
-                    </li>
+                      item={item}
+                      status={conf}
+                      variant="list"
+                      onOpen={(id) => navigateTo("case", id)}
+                    />
                   );
                 })}
               </ul>

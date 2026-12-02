@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { convertAmount, dominantCurrency, priceStepsFor, roomMatchesSearch, type SearchableRoom, type SearchCriteria } from "@/lib/find-a-room-search";
+import { aboveValue, convertAmount, dominantCurrency, parsePriceFilter, priceStepsFor, rentPasses, roomMatchesSearch, type SearchableRoom, type SearchCriteria } from "@/lib/find-a-room-search";
 
 type Room = SearchableRoom & { id: string };
 const TODAY = "2026-10-29";
@@ -252,5 +252,59 @@ describe("Move-in availability, from the date the host sets", () => {
   it('"Later is fine" still shows a room that is free later', () => {
     const room: Room = { ...ROOMS[0], availableDate: "2026-12-15" };
     expect(roomMatchesSearch(room, { ...NONE, availability: "future", moveIn: "2026-11-01" })).toBe(true);
+  });
+});
+
+describe("price steps reach the rooms a visitor can actually see", () => {
+  const RATES = { USD: 1, INR: 0.0108, GBP: 1.3055, SGD: 0.77, JPY: 0.0064 };
+
+  it("offers rupee steps past a lakh, so a US room of about $1,500 (about 1.39 lakh) can be reached", () => {
+    const steps = priceStepsFor("INR");
+    expect(steps).toContain(100000);
+    expect(Math.max(...steps)).toBeGreaterThanOrEqual(300000);
+    expect(steps.find((s) => s >= 138750)).toBeDefined();
+  });
+
+  it("keeps the steps ascending and without repeats for every listed currency", () => {
+    for (const c of ["INR", "GBP", "USD", "EUR", "AED", "AUD", "CAD"]) {
+      const steps = priceStepsFor(c);
+      expect(steps).toEqual([...new Set(steps)].sort((a, b) => a - b));
+    }
+  });
+
+  it("builds steps in the visitor's own money for a currency with no table, from the dollar ladder", () => {
+    const sgd = priceStepsFor("SGD", RATES);
+    expect(sgd.length).toBeGreaterThan(3);
+    expect(Math.max(...sgd)).toBeGreaterThan(5000); // $5,000 is about S$6,500: not capped at 10,000-style fixed steps
+    const jpy = priceStepsFor("JPY", RATES);
+    expect(Math.max(...jpy)).toBeGreaterThan(500000); // $5,000 is about 780,000 yen
+    expect(jpy).toEqual([...new Set(jpy)].sort((a, b) => a - b));
+  });
+
+  it("uses round numbers, and falls back to the plain list with no rate", () => {
+    for (const s of priceStepsFor("SGD", RATES)) expect(String(s)).toMatch(/^(1|15|2|25|3|5|75)0*$/);
+    expect(priceStepsFor("XYZ", RATES)).toEqual([500, 1000, 2000, 5000, 10000]);
+    expect(priceStepsFor("XYZ")).toEqual([500, 1000, 2000, 5000, 10000]);
+  });
+});
+
+describe("the last price option: above the highest step", () => {
+  it("reads the three kinds of value, and ignores anything else", () => {
+    expect(parsePriceFilter("all")).toEqual({ kind: "all" });
+    expect(parsePriceFilter(null)).toEqual({ kind: "all" });
+    expect(parsePriceFilter("50000")).toEqual({ kind: "upto", limit: 50000 });
+    expect(parsePriceFilter("above:100000")).toEqual({ kind: "above", floor: 100000 });
+    expect(parsePriceFilter("above:0")).toEqual({ kind: "all" });
+    expect(parsePriceFilter("above:abc")).toEqual({ kind: "all" });
+    expect(parsePriceFilter("-5")).toEqual({ kind: "all" });
+    expect(aboveValue(300000)).toBe("above:300000");
+  });
+
+  it("passes a rent only on the right side of the limit", () => {
+    expect(rentPasses(100000, { kind: "upto", limit: 100000 })).toBe(true);
+    expect(rentPasses(100001, { kind: "upto", limit: 100000 })).toBe(false);
+    expect(rentPasses(100000, { kind: "above", floor: 100000 })).toBe(false); // "above" is strictly more
+    expect(rentPasses(100001, { kind: "above", floor: 100000 })).toBe(true);
+    expect(rentPasses(5, { kind: "all" })).toBe(true);
   });
 });

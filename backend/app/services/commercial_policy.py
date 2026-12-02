@@ -29,9 +29,11 @@ FEATURE_FLAG = "external.referral_billing"
 
 class CommercialPolicyService:
     def policy_enabled(self, db: Session, *, market_code: str) -> bool:
+        from app.core.config import settings
         from app.services.feature_flags import is_enabled
 
-        return is_enabled(db, FEATURE_FLAG, market=market_code)
+        # ZR-EXT-DQ-001 SS9.3: the environment switch must be on AND the market flag on.
+        return bool(settings.external_partner_fee_sharing_enabled) and is_enabled(db, FEATURE_FLAG, market=market_code)
 
     def resolve_policy(
         self,

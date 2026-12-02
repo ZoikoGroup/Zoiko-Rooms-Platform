@@ -58,6 +58,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A rent limit from the address: a whole number above zero, else "all". */
 function validPrice(value: string | null): string {
+  if (value && /^above:\d{1,8}$/.test(value) && Number(value.slice(6)) > 0) return `above:${Number(value.slice(6))}`;
   return value && /^\d{1,8}$/.test(value) && Number(value) > 0 ? String(Number(value)) : "all";
 }
 

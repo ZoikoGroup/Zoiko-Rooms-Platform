@@ -1,9 +1,12 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import USER_COOKIE_NAME, get_current_user
 from app.core.config import settings
 from app.core.mailer import send_password_reset_email, send_signup_email_confirmation_email, send_welcome_email
+from app.core.no_password import require_password
+from app.core.password_policy import require_strong
 from app.core.rate_limit import login_limiter
 from app.core.security import create_access_token, verify_password
 from app.crud import notification as notif_crud
@@ -69,6 +72,8 @@ def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
     """Register a new user account."""
     if get_user_by_email(db, payload.email):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+    # The server decides: the register form can be bypassed, and any password used to be accepted here (BUG-005).
+    require_strong(payload.password, email=payload.email, name=payload.full_name)
 
     try:
         user = create_user(db, payload.email, payload.password, payload.full_name, payload.phone)
@@ -93,12 +98,38 @@ def login_user(payload: UserLoginRequest, response: Response, db: Session = Depe
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many login attempts. Please wait a moment and try again.")
     user = authenticate_user(db, payload.email, payload.password)
     if not user:
+        existing = get_user_by_email(db, payload.email)
+        if existing is not None and existing.has_password is False:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "This account uses Google sign-in. Choose \"Continue with Google\", or use \"Forgot password\" to set a password.",
+            )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated")
 
     _set_user_cookie(response, user.email)
     return user
+
+
+class _StepUpBody(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/step-up")
+def step_up(
+    payload: _StepUpBody, response: Response,
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """Confirm the password again to get a fresh session (ZR-EXT-OC-002 SS9.2). Needed before a renter authorizes or
+    releases a disclosure; the same attempt limit as signing in applies."""
+    if not login_limiter.allow(f"step-up:{user.email.lower()}"):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Please wait a moment and try again.")
+    require_password(user, http_status=status.HTTP_400_BAD_REQUEST)
+    if authenticate_user(db, user.email, payload.password) is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That password is not correct")
+    _set_user_cookie(response, user.email)
+    return {"ok": True}
 
 
 @router.post("/logout")
@@ -134,10 +165,10 @@ def change_user_password(
 ):
     """Change user password. Signs out every other session; this one gets a
     fresh cookie."""
+    require_password(user)
     if not verify_password(payload.current_password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
-    if len(payload.new_password) < 8:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters")
+    require_strong(payload.new_password, email=user.email, name=user.full_name)
     from app.crud.user_settings import revoke_sessions
 
     update_user_password(db, user, payload.new_password)
@@ -165,8 +196,7 @@ def forgot_password(payload: ForgotPasswordRequest, background: BackgroundTasks,
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     """Consumes a reset token issued by /forgot-password. Every USER session issued
     before this call succeeds is invalidated -- see get_current_user."""
-    if len(payload.new_password) < 8:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters")
+    require_strong(payload.new_password)
     if not reset_password_with_token(db, payload.token, payload.new_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This reset link is invalid or has expired")
     return ForgotPasswordResponse(message="Your password has been reset. You can now sign in.")

@@ -24,7 +24,9 @@ import { Toast, useToast } from "@/components/user/ui";
 import { Modal } from "@/components/ui/Modal";
 import { Loader } from "@/components/ui/Loader";
 import { PhoneInputWithCountry } from "@/components/ui/PhoneInputWithCountry";
-import { changeUserPassword, updateUserProfile } from "@/lib/user-auth";
+import { changeUserPassword, requestPasswordReset, updateUserProfile } from "@/lib/user-auth";
+import { PasswordChecklist } from "@/components/ui/PasswordChecklist";
+import { passwordProblems, weakPasswordMessage } from "@/lib/password-policy";
 import {
   USER_NOTIFICATIONS_BASE,
   getNotificationPreferences,
@@ -300,7 +302,8 @@ export function UserSettingsManager({
 
   async function submitPassword(e: FormEvent) {
     e.preventDefault();
-    if (newPassword.length < 8) return setModalError("New password must be at least 8 characters.");
+    const personal = { email: user?.email, name: user?.fullName };
+    if (passwordProblems(newPassword, personal).length > 0) return setModalError(weakPasswordMessage(newPassword, personal));
     if (newPassword === oldPassword) return setModalError("New password must be different from your current password.");
     if (newPassword !== confirmPassword) return setModalError("The new passwords don't match.");
     setBusy(true);
@@ -311,6 +314,21 @@ export function UserSettingsManager({
       showToast("Password changed. Other sessions have been signed out.");
     } catch (err) {
       setModalError(errorMessage(err, "Could not change your password"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // An account made through Google sign-in has no password yet. The reset link goes to the account's own email, so
+  // opening it proves the person owns the address; the page it opens lets them choose a password.
+  async function sendSetPasswordLink() {
+    if (!user) return;
+    setBusy(true);
+    try {
+      await requestPasswordReset(user.email);
+      showToast(`We've emailed a link to ${user.email} so you can set a password.`);
+    } catch (err) {
+      showToast(errorMessage(err, "Could not send the link. Please try again."), "error");
     } finally {
       setBusy(false);
     }
@@ -483,15 +501,30 @@ export function UserSettingsManager({
           {section === "security" && (
             <>
               <section className={cardCls}>
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-neutral-900 dark:text-white">Password</p>
-                    <p className="text-xs text-neutral-500">Changing it signs you out everywhere else.</p>
+                {user?.hasPassword === false ? (
+                  <div className="flex items-center justify-between gap-3" aria-label="No password set">
+                    <div>
+                      <p className="font-bold text-neutral-900 dark:text-white">Password</p>
+                      <p className="text-xs text-neutral-500">
+                        You signed in with Google, so this account has no password yet. Set one if you want to sign in with
+                        your email, or to confirm sensitive actions such as approving a sublet or changing your email.
+                      </p>
+                    </div>
+                    <button type="button" onClick={sendSetPasswordLink} disabled={busy} className={secondaryBtn}>
+                      Email me a link to set a password
+                    </button>
                   </div>
-                  <button type="button" onClick={() => openModal("password")} className={secondaryBtn}>
-                    Change password
-                  </button>
-                </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-neutral-900 dark:text-white">Password</p>
+                      <p className="text-xs text-neutral-500">Changing it signs you out everywhere else.</p>
+                    </div>
+                    <button type="button" onClick={() => openModal("password")} className={secondaryBtn}>
+                      Change password
+                    </button>
+                  </div>
+                )}
               </section>
               <section className={cardCls}>
                 <div className="flex items-center justify-between gap-3">
@@ -785,12 +818,11 @@ export function UserSettingsManager({
               </div>
             </label>
             <label className="block font-bold">
-              New password (at least 8 characters)
+              New password
               <div className="relative mt-1">
                 <input
                   type={showNewPassword ? "text" : "password"}
                   required
-                  minLength={8}
                   value={newPassword}
                   onChange={(e) => {
                     setNewPassword(e.target.value);
@@ -800,7 +832,7 @@ export function UserSettingsManager({
                   className={cn(
                     inputCls,
                     "mt-0 pr-10",
-                    (modalError.includes("different from your current password") || modalError.includes("8 characters")) &&
+                    (modalError.includes("different from your current password") || modalError.includes("needs:")) &&
                       "border-rose-400 ring-1 ring-rose-400 focus:border-rose-500"
                   )}
                 />
@@ -814,6 +846,7 @@ export function UserSettingsManager({
                 </button>
               </div>
             </label>
+            <PasswordChecklist password={newPassword} context={{ email: user?.email, name: user?.fullName }} />
             <label className="block font-bold">
               Confirm new password
               <div className="relative mt-1">

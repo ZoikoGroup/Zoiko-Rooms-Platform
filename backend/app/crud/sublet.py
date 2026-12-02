@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.no_password import require_password
 from app.models.admin_user import AdminUser
 from app.models.authority_record import AuthorityRecord
 from app.models.finance import OBLIGATION_TYPE_TO_PLANE, Obligation
@@ -760,6 +761,7 @@ def _assert_step_up_password(actor: UserAccount, step_up_password: str) -> None:
     SubletRequestDecision), so a fresh password entry is this build's real
     step-up factor, same as many real systems' "re-enter your password to
     confirm" pattern for a sensitive action."""
+    require_password(actor, http_status=status.HTTP_401_UNAUTHORIZED)
     if not step_up_password:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,

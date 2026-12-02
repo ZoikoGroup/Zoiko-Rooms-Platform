@@ -1,0 +1,11 @@
+{
+  "zoiko_entity_details": "[Zoiko contracting entity: legal name, company number, billing and tax registration]",
+  "market_services": "[Market and services: country, state, city, room category, eligible introduction type]",
+  "governing_law": "[Governing law]",
+  "dispute_route": "[Dispute route, venue, notices and any valid arbitration, with mandatory consumer protections]",
+  "liability_and_insurance": "[Liability limits, indemnities and professional insurance (never excluding what law forbids)]",
+  "incident_notice_period": "[Period for notifying incidents affecting shared renter information]",
+  "privacy_roles_and_retention": "[Controller roles, privacy notice, field scope, deletion and cross-border transfer]",
+  "effective_and_termination": "[Contract effective date, sunset and surviving rights]",
+  "approval_evidence": "[Approval evidence: commercial reference, legal advice ID, tax mapping, signatories]"
+}

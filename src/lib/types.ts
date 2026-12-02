@@ -1323,6 +1323,8 @@ export interface UserProfile {
   createdAt: string;
   hasAvatar?: boolean;
   avatarUpdatedAt?: string | null;
+  /** False for an account made through Google sign-in, until the person sets a password. */
+  hasPassword?: boolean;
 }
 
 export type DocumentCategory = "identity" | "address" | "other";

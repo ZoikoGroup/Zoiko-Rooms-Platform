@@ -122,17 +122,45 @@ from app.models.rental_payment import (
 )
 from app.models.rental_payment_return import RentalPaymentReturn
 from app.models.document_sequence import DocumentSequence
+from app.models.external_location import ExternalLocationEvidence
+from app.models.user_social_identity import UserSocialIdentity
+from app.models.external_certification import CertificationEvidence, CertificationReceipt, CertificationSignoff, ProviderCertification
 from app.models.external_search import (
+    ExternalAvailabilityAssertion,
     ExternalCommercialPolicy,
+    ExternalInterestOutcome,
+    ExternalListingCache,
+    ExternalListingInvitation,
     ExternalMarketLegalPack,
+    ExternalObservation,
+    ExternalOwnerRecord,
+    ExternalPendingInterest,
     ExternalOpportunity,
     ExternalOpportunityReport,
     ProviderOutreach,
+    ProviderPortalSession,
     ProviderSuppression,
     SourceRightRegistry,
 )
+from app.models.external_release import (
+    ExternalConversionCase,
+    ExternalDiscoveryJob,
+    InternalSearchProof,
+    IntroductionRelease,
+    ProviderAgreement,
+    RenterDisclosurePermission,
+    ContactDecision,
+    IntroductionReceipt,
+    PartnerEventOutbox,
+)
 
 __all__ = [
+    "UserSocialIdentity",
+    "ExternalLocationEvidence",
+    "CertificationEvidence",
+    "CertificationReceipt",
+    "CertificationSignoff",
+    "ProviderCertification",
     "EmailMessage",
     "DocumentSequence",
     "RentalPaymentReturn",

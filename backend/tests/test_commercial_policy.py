@@ -66,6 +66,15 @@ class TestReferralBillingGate:
             db_session, market_code="GB", provider_type="LANDLORD"
         ) is None
 
+    def test_environment_switch_off_blocks_even_with_flag_and_policy(self, db_session):
+        admin = _make_admin(db_session, role="super_admin")
+        _seed_policy(db_session, billing_enabled=True)
+        set_flag(db_session, admin, FEATURE_FLAG, True)
+        assert commercial_policy_service.policy_enabled(db_session, market_code="GB") is False
+        assert commercial_policy_service.charge_eligible(
+            db_session, market_code="GB", provider_type="LANDLORD"
+        ) is False
+
     def test_market_pack_must_allow_fees(self, db_session):
         admin = _make_admin(db_session, role="super_admin")
         _seed_policy(db_session, billing_enabled=True)
@@ -74,9 +83,12 @@ class TestReferralBillingGate:
             db_session, market_code="GB", provider_type="LANDLORD"
         ) is False
 
-    def test_enabling_flag_enables_quote(self, db_session):
+    def test_enabling_flag_enables_quote(self, db_session, monkeypatch):
+        from app.core.config import settings
         from app.models.external_search import ExternalMarketLegalPack
 
+        # ZR-EXT-DQ-001 SS9.3: the environment switch is also required.
+        monkeypatch.setattr(settings, "external_partner_fee_sharing_enabled", True)
         admin = _make_admin(db_session, role="super_admin")
         _seed_policy(db_session, billing_enabled=True)
         set_flag(db_session, admin, FEATURE_FLAG, True)

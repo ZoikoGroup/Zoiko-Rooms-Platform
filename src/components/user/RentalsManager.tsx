@@ -385,7 +385,7 @@ export function RentalsManager() {
       const rentObl = preview?.amountDueNow.find((o) => o.obligationType === "RENT");
       const rentAmt = occ.monthlyRent || rentObl?.amount || (listing?.pricePerNight ? listing.pricePerNight * 30 : 0);
       const currency = occ.currency || listing?.currency || "INR";
-      const rentFormatted = rentAmt > 0 ? formatCurrency(rentAmt, currency) : "₹—";
+      const rentFormatted = rentAmt > 0 ? formatCurrency(rentAmt, currency) : "—";
 
       // Determine agreement string & status
       const agrCode = occ.agreementId ? `ZR-AGR-${occ.agreementId} · v1` : "ZR-AGR-Draft";
@@ -2460,7 +2460,16 @@ export function RentalsManager() {
               <div className="p-6 border-t border-[#EEF1F7] flex items-center justify-between gap-3 bg-[#F7F9FD]">
                 <button
                   type="button"
-                  onClick={() => setDrawerTab("messages")}
+                  onClick={() => {
+                    setDrawerTab("messages");
+                    // Show the conversation and put the cursor in the message box, so the button visibly does something
+                    // even when the Messages tab was already open (ZR-55).
+                    window.setTimeout(() => {
+                      const box = document.querySelector<HTMLInputElement>("[data-chat-input]");
+                      box?.scrollIntoView({ block: "center", behavior: "smooth" });
+                      box?.focus();
+                    }, 150);
+                  }}
                   className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-xl border border-[#0E2F73] text-[#0E2F73] hover:bg-[#0E2F73] hover:text-white text-xs sm:text-sm font-bold transition-colors"
                 >
                   <MessageSquare className="w-4 h-4" />{" "}

@@ -34,6 +34,17 @@ export function formatCurrency(amount: number, currency: string = "USD") {
   }).format(amount);
 }
 
+/** The symbol for a currency ("£", "₹", "$"), or the code itself when the browser knows no symbol. Used where a form
+ *  label must name the money a person is typing in, so it follows the property's currency, never a fixed one. */
+export function currencySymbol(currency: string): string {
+  try {
+    const parts = new Intl.NumberFormat(CURRENCY_LOCALES[currency] ?? "en-US", { style: "currency", currency }).formatToParts(0);
+    return parts.find((p) => p.type === "currency")?.value ?? currency;
+  } catch {
+    return currency;
+  }
+}
+
 /** ZR-PAY-002's own examples show two-decimal amounts (£850.00, £24.99) --
  *  formatCurrency's maximumFractionDigits: 0 would round those away, so this
  *  is a separate helper for the Listing Fee / rental payment screens rather
@@ -112,4 +123,16 @@ export function resolveImageUrl(url: string | undefined | null): string | undefi
   if (!url) return url ?? undefined;
   const uploadsPath = url.match(/\/uploads\/[^/?#]+/)?.[0];
   return uploadsPath ? `${API_URL}${uploadsPath}` : url;
+}
+
+/** A place name written the same way everywhere: "SIDMOUTH" and "sidmouth" both read "Sidmouth". Words typed in mixed case
+ *  ("McDonald", "St Albans") are left alone, and two-letter capitals ("TX", "UK", "US") stay capitals. */
+export function formatPlaceName(value: string | null | undefined): string {
+  return (value ?? "").replace(/\p{L}+/gu, (word) => {
+    const upper = word === word.toUpperCase();
+    const lower = word === word.toLowerCase();
+    if (!upper && !lower) return word;
+    if (upper && word.length <= 2) return word;
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  });
 }

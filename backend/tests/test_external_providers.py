@@ -258,3 +258,49 @@ def test_weekly_price_converted_to_monthly_for_cards():
         source_id="domain_au", external_id="1", advertised_price_minor=65000, price_period="WEEK"
     )
     assert cand.rent_monthly == 2817
+
+
+# --- Trade Me Flatmates (ZR-EXT-API-001 SS4.7) -----------------------------------------
+
+
+class TestTradeMe:
+    BODY = {"TotalCount": 2, "List": [
+        {"ListingId": 5551, "Title": "Sunny room", "Region": "Auckland", "Suburb": "Ponsonby", "RentPerWeek": 280},
+        {"Title": "no id"},
+    ]}
+
+    def _client(self, seen):
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json=self.BODY)
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    def test_maps_a_flatmates_listing_to_a_room_candidate_without_contact(self, monkeypatch):
+        monkeypatch.setattr(settings, "trademe_consumer_key", "ck")
+        monkeypatch.setattr(settings, "trademe_consumer_secret", "cs")
+        seen: list = []
+        provider = external_providers.PROVIDERS["trademe_nz"]
+        assert provider.configured()
+        [cand] = provider.search(self._client(seen), city="Auckland", limit=5)
+        assert seen[0].url.path == "/v1/Search/Flatmates.json"
+        assert 'oauth_consumer_key="ck"' in seen[0].headers["Authorization"]
+        assert "cs&" in seen[0].headers["Authorization"]
+        assert (cand.external_id, cand.country, cand.currency, cand.price_period) == ("5551", "NZ", "NZD", "WEEK")
+        assert cand.advertised_price_minor == 28000 and cand.provider_contact is None
+        from app.services.external_inventory import ROOM, classify_scope
+        assert classify_scope(cand.room_type) == ROOM
+
+    def test_not_configured_without_both_keys(self, monkeypatch):
+        monkeypatch.setattr(settings, "trademe_consumer_key", "ck")
+        assert not external_providers.PROVIDERS["trademe_nz"].configured()
+
+    def test_new_zealand_is_a_recognised_market(self):
+        assert external_providers.normalize_country("New Zealand") == "NZ"
+
+    def test_cannot_be_enabled_without_a_written_exception(self, db_session):
+        from app.services import external_setup as setup
+        setup.ensure_catalog_sources(db_session)
+        with pytest.raises(ValueError, match="written agreement"):
+            setup.enable_source(db_session, "trademe_nz", approved_by="t")
+        setup.set_licence(db_session, "trademe_nz", approved_by="t", contract_ref="TM-EXC-1")
+        assert setup.enable_source(db_session, "trademe_nz", approved_by="t").status == "ACTIVE"

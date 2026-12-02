@@ -124,7 +124,7 @@ class TestSessions:
         db_session.commit()
         other_device = auth_user_cookie(user)
         time.sleep(1.1)
-        r = client.put("/api/users/password", json={"currentPassword": "password123", "newPassword": "newpassword1"}, cookies=other_device)
+        r = client.put("/api/users/password", json={"currentPassword": "password123", "newPassword": "Newpass#word-2026"}, cookies=other_device)
         assert r.status_code == 200, r.text
         assert client.get("/api/users/me", cookies=other_device).status_code == 401
         assert client.get("/api/users/me", cookies={"zoiko_user_token": r.cookies.get("zoiko_user_token")}).status_code == 200
@@ -181,7 +181,7 @@ class TestSignupEmailConfirmation:
         sent = self._capture(monkeypatch)
         r = client.post(
             "/api/users/register",
-            json={"email": "confirm-new@test.com", "password": "password123", "fullName": "Confirm New", "phone": ""},
+            json={"email": "confirm-new@test.com", "password": "Hq7#Kd-Blue-2026", "fullName": "Confirm New", "phone": ""},
         )
         assert r.status_code == 201, r.text
         [mail] = sent
@@ -191,7 +191,7 @@ class TestSignupEmailConfirmation:
         assert user.email_verified is False
 
         # The signup link is not shown as a pending email change.
-        login = client.post("/api/users/login", json={"email": "confirm-new@test.com", "password": "password123"})
+        login = client.post("/api/users/login", json={"email": "confirm-new@test.com", "password": "Hq7#Kd-Blue-2026"})
         assert client.get("/api/users/email-change", cookies=login.cookies).json()["pendingEmail"] is None
 
         token = mail["link"].split("token=")[1].split("&")[0]
@@ -207,9 +207,9 @@ class TestSignupEmailConfirmation:
         sent = self._capture(monkeypatch)
         client.post(
             "/api/users/register",
-            json={"email": "confirm-resend@test.com", "password": "password123", "fullName": "Resend", "phone": ""},
+            json={"email": "confirm-resend@test.com", "password": "Hq7#Kd-Blue-2026", "fullName": "Resend", "phone": ""},
         )
-        login = client.post("/api/users/login", json={"email": "confirm-resend@test.com", "password": "password123"})
+        login = client.post("/api/users/login", json={"email": "confirm-resend@test.com", "password": "Hq7#Kd-Blue-2026"})
         r = client.post("/api/users/email-confirmation/resend", cookies=login.cookies)
         assert r.status_code == 202 and r.json() == {"emailVerified": False}
         assert len(sent) == 2

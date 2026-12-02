@@ -217,6 +217,7 @@
 "use client";
 
 import {
+  useEffect,
   useState,
   type FormEvent,
   type InputHTMLAttributes,
@@ -229,8 +230,9 @@ import { Eye, EyeOff } from "lucide-react";
 import { IBM_Plex_Sans, Manrope, Poppins } from "next/font/google";
 import { applyUserPreferences } from "@/lib/display-preferences";
 import { getUserPreferences } from "@/lib/user-api";
-import { userLogin } from "@/lib/user-auth";
+import { googleErrorMessage, googleSignInUrl, userLogin } from "@/lib/user-auth";
 import { ApiError } from "@/lib/api-client";
+import { safeNextPath } from "@/lib/safe-next";
 
 const ibmPlexSans = IBM_Plex_Sans({
   subsets: ["latin"],
@@ -255,22 +257,12 @@ const poppins = Poppins({
 
 type AuthTabItem = { label: string; href: string; isActive?: boolean };
 type LegalLinkItem = { label: string; href: string };
-type SocialProviderId = "microsoft" | "google";
+type SocialProviderId = "google";
 type SocialProviderItem = {
   id: SocialProviderId;
   label: string;
-  name: "Microsoft" | "Google";
+  name: "Google";
 };
-
-/** Only same-site account paths are followed after login (no open redirect). */
-function safeNextPath(next: string | null): string {
-  return next &&
-    next.startsWith("/account/") &&
-    !next.startsWith("//") &&
-    !next.includes("://")
-    ? next
-    : "/account";
-}
 
 const AUTH_TABS = [
   { label: "Login", href: "/account/login", isActive: true },
@@ -286,20 +278,8 @@ const LEGAL_LINKS = [
 ] as const satisfies readonly LegalLinkItem[];
 
 const SOCIAL_PROVIDERS = [
-  { id: "microsoft", label: "Continue with Microsoft", name: "Microsoft" },
   { id: "google", label: "Continue with Google", name: "Google" },
 ] as const satisfies readonly SocialProviderItem[];
-
-function MicrosoftIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-7 shrink-0" aria-hidden="true">
-      <rect x="2" y="2" width="9.5" height="9.5" fill="#F25022" />
-      <rect x="12.5" y="2" width="9.5" height="9.5" fill="#7FBA00" />
-      <rect x="2" y="12.5" width="9.5" height="9.5" fill="#00A4EF" />
-      <rect x="12.5" y="12.5" width="9.5" height="9.5" fill="#FFB900" />
-    </svg>
-  );
-}
 
 function GoogleIcon() {
   return (
@@ -543,13 +523,19 @@ function LoginForm() {
     }
   }
 
-  // Placeholder: the backend has no OAuth endpoints yet.
-  function handleSocial(name: "Microsoft" | "Google") {
+  // Sign in with Google: the backend takes it from here and returns the person to where they were going.
+  function handleSocial(name: "Google") {
+    if (name !== "Google") return;
     setError("");
-    setNotice(
-      `Sign in with ${name} is not available yet. Please use your email and password.`,
-    );
+    setNotice("");
+    window.location.href = googleSignInUrl(new URLSearchParams(window.location.search).get("next"));
   }
+
+  // A failed Google sign-in comes back here as ?error=<code>.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("error");
+    if (code) setError(googleErrorMessage(code));
+  }, []);
 
   return (
     <>
@@ -681,9 +667,7 @@ function LoginForm() {
           <SocialButton
             key={provider.id}
             label={provider.label}
-            icon={
-              provider.id === "microsoft" ? <MicrosoftIcon /> : <GoogleIcon />
-            }
+            icon={<GoogleIcon />}
             onClick={() => handleSocial(provider.name)}
           />
         ))}

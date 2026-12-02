@@ -28,7 +28,6 @@ services:
       DATABASE_URL: postgresql+psycopg://zoiko:zoiko@db:5432/zoiko_rooms
       PUBLIC_API_URL: http://localhost:8000
       FRONTEND_URL: http://localhost:3000
-      PUBLIC_SITE_URL: http://localhost:3000
       CORS_ORIGINS: http://localhost:3000
     ports:
       - "8000:8000"
