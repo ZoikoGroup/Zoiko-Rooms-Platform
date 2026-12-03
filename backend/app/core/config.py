@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-me"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
+    # "Remember me" on the customer sign-in page (and the Android app): how long that
+    # session lasts. Still ended early by a password change or "sign out other sessions".
+    user_remember_days: int = 30
     # ZR-PAY-LINK-003 Section 8.1: "Sensitive financial fields are encrypted
     # and masked" -- the key for app/core/field_encryption.py's Fernet
     # helper (RentalPaymentInstruction.encrypted_bank_details, the first

@@ -13,10 +13,11 @@ import { UserProfile } from "@/lib/types";
  * backend picks the right one by cookie name.
  */
 
-export async function userLogin(email: string, password: string): Promise<UserProfile> {
+/** `remember` keeps the person signed in for 30 days instead of 24 hours. */
+export async function userLogin(email: string, password: string, remember = false): Promise<UserProfile> {
   const profile = await apiClientFetch<UserProfile>("/api/users/login", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, remember }),
   });
   // The zoiko_user_token cookie is shared by every tab in this browser, not
   // just this one -- tell any other open tab a different account just took it

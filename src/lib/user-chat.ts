@@ -39,7 +39,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { "Content-Type": "application/json", ...init?.headers },
     });
   } catch {
-    throw new ApiError(0, "Server disconnected. Please make sure the backend is running and try again.");
+    throw new ApiError(0, "Can't reach Zoiko Rooms. Check your internet connection and try again.");
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -83,7 +83,7 @@ export async function* streamUserChatMessage(
     });
   } catch (err) {
     if ((err as Error).name === "AbortError") return;
-    throw new ApiError(0, "Server disconnected. Please make sure the backend is running and try again.");
+    throw new ApiError(0, "Can't reach Zoiko Rooms. Check your internet connection and try again.");
   }
 
   if (!res.ok || !res.body) {

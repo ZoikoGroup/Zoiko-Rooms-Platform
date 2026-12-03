@@ -217,6 +217,7 @@
 "use client";
 
 import {
+  useEffect,
   useState,
   type FormEvent,
   type InputHTMLAttributes,
@@ -229,7 +230,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { IBM_Plex_Sans, Manrope, Poppins } from "next/font/google";
 import { applyUserPreferences } from "@/lib/display-preferences";
 import { getUserPreferences } from "@/lib/user-api";
-import { userLogin } from "@/lib/user-auth";
+import { getCurrentUser, userLogin } from "@/lib/user-auth";
 import { ApiError } from "@/lib/api-client";
 
 const ibmPlexSans = IBM_Plex_Sans({
@@ -507,6 +508,19 @@ function LoginForm() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // Already signed in (for example "Sign in to apply" on a shared room link, or the
+  // Android app reopening this page): go straight on instead of asking again.
+  useEffect(() => {
+    let cancelled = false;
+    getCurrentUser().then((me) => {
+      if (cancelled || !me) return;
+      router.replace(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.trim() || !password.trim()) {
@@ -517,8 +531,7 @@ function LoginForm() {
     setNotice("");
     setSubmitting(true);
     try {
-      // NOTE: `remember` is UI only until userLogin supports it.
-      await userLogin(email.trim(), password);
+      await userLogin(email.trim(), password, remember);
       const next = new URLSearchParams(window.location.search).get("next");
       let destination = safeNextPath(next);
       if (!next) {

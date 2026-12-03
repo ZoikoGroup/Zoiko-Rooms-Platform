@@ -66,7 +66,7 @@ export async function apiClientFetch<T>(path: string, init?: RequestInit): Promi
       },
     });
   } catch {
-    throw new ApiError(0, "Server disconnected. Please make sure the backend is running and try again.");
+    throw new ApiError(0, "Can't reach Zoiko Rooms. Check your internet connection and try again.");
   }
 
   if (!res.ok) {

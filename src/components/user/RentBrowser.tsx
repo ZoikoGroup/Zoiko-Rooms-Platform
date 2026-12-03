@@ -166,6 +166,10 @@ export function RentBrowser() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  // Signing in from the public room pages comes back to the same search in the account area.
+  const loginHref = `/account/login?next=${encodeURIComponent(
+    `/account/rent${searchParams.toString() ? `?${searchParams.toString()}` : ""}`,
+  )}`;
   // The filters live in the page address, so a refresh, the back button or a shared link keeps the search.
   const [initial] = useState(() => filtersFromParams(searchParams, todayIsoDate()));
 
@@ -515,7 +519,7 @@ export function RentBrowser() {
   const handleOpenApply = (room: FindARoomItem, e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!user) {
-      router.push("/account/login");
+      router.push(loginHref);
       return;
     }
     if (!identityVerified) return;
@@ -1451,7 +1455,7 @@ export function RentBrowser() {
                   </button>
                 ) : sessionLoading ? null : (
                   <Link
-                    href={user ? "/account/identity" : "/account/login"}
+                    href={user ? "/account/identity" : loginHref}
                     className="flex items-center gap-2 rounded-xl border border-[#D80B0B] px-4 py-2.5 text-xs font-bold text-[#D80B0B] hover:bg-red-50 dark:hover:bg-red-950/30"
                   >
                     <ShieldCheck className="h-4 w-4" />

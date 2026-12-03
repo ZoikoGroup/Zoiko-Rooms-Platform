@@ -3,12 +3,12 @@ email change, signing out other sessions, data export and account closure."""
 
 import json
 
-from fastapi import APIRouter, Depends, File, Response, UploadFile, status
+from fastapi import APIRouter, Cookie, Depends, File, Response, UploadFile, status
 from pydantic import Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import USER_COOKIE_NAME, get_current_user, get_db
-from app.api.routes.user_auth import _set_user_cookie, send_email_confirmation
+from app.api.routes.user_auth import _set_user_cookie, send_email_confirmation, session_remembered
 from app.core.config import settings
 from app.core.mailer import send_email_change_confirmation_email
 from app.crud import user_settings as crud
@@ -103,9 +103,14 @@ def confirm_email_change(payload: _EmailChangeConfirm, response: Response, db: S
 
 
 @router.post("/sessions/revoke-others")
-def revoke_other_sessions(response: Response, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+def revoke_other_sessions(
+    response: Response,
+    user: UserAccount = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    zoiko_user_token: str | None = Cookie(default=None, alias=USER_COOKIE_NAME),
+) -> dict:
     crud.revoke_sessions(db, user)
-    _set_user_cookie(response, user.email)
+    _set_user_cookie(response, user.email, remember=session_remembered(zoiko_user_token))
     return {"ok": True}
 
 
