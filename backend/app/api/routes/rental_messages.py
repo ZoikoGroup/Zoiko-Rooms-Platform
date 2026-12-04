@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.crud import message_blocks
 from app.crud import rental_message as crud
 from app.models.user_account import UserAccount
 from app.schemas.rental_message import RentalConversationRead, RentalMessageCreate, RentalMessageRead, RenterThreadRead
@@ -136,3 +137,50 @@ def send_sublet_message_as_host(
     if role != crud.HOST:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the host can use this thread")
     return crud.send_sublet_message(db, sublet_request, user, role, payload.body, crud.THREAD_HOST)
+
+
+# -- blocking (App Store 1.2 / Google Play user-generated content) ----------------
+
+@renter_router.get("/applications/{application_id}/block")
+def renter_block_status(application_id: int, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    application, guest = crud.get_renter_thread_or_403(db, application_id, user)
+    return message_blocks.status_for(db, *message_blocks.keys_for(application, guest, crud.RENTER))
+
+
+@renter_router.put("/applications/{application_id}/block")
+def renter_block(application_id: int, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    application, guest = crud.get_renter_thread_or_403(db, application_id, user)
+    return message_blocks.block(db, *message_blocks.keys_for(application, guest, crud.RENTER))
+
+
+@renter_router.delete("/applications/{application_id}/block")
+def renter_unblock(application_id: int, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    application, guest = crud.get_renter_thread_or_403(db, application_id, user)
+    return message_blocks.unblock(db, *message_blocks.keys_for(application, guest, crud.RENTER))
+
+
+@host_router.get("/applications/{application_id}/block")
+def host_block_status(
+    application_id: int, guest_id: str | None = Query(default=None, alias="guestId"),
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+) -> dict:
+    application, guest = crud.get_host_thread_or_403(db, application_id, user, guest_id)
+    return message_blocks.status_for(db, *message_blocks.keys_for(application, guest, crud.HOST))
+
+
+@host_router.put("/applications/{application_id}/block")
+def host_block(
+    application_id: int, guest_id: str | None = Query(default=None, alias="guestId"),
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+) -> dict:
+    application, guest = crud.get_host_thread_or_403(db, application_id, user, guest_id)
+    return message_blocks.block(db, *message_blocks.keys_for(application, guest, crud.HOST))
+
+
+@host_router.delete("/applications/{application_id}/block")
+def host_unblock(
+    application_id: int, guest_id: str | None = Query(default=None, alias="guestId"),
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+) -> dict:
+    application, guest = crud.get_host_thread_or_403(db, application_id, user, guest_id)
+    return message_blocks.unblock(db, *message_blocks.keys_for(application, guest, crud.HOST))

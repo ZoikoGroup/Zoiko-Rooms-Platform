@@ -1038,7 +1038,7 @@ export function RentalsManager() {
       <section className="bg-white dark:bg-slate-900 border border-[#E1E7F1] dark:border-slate-800 rounded-3xl p-3.5 sm:p-4 shadow-sm">
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-3 items-end">
           <div className="flex gap-2">
-            <div className="flex-1 flex items-center gap-2.5 h-11 px-4 bg-[#F4F6FB] dark:bg-slate-800 border border-[#D5DDEA] dark:border-slate-700 rounded-full focus-within:border-[#0E2F73] dark:focus-within:border-blue-400">
+            <div className="flex-1 min-w-0 flex items-center gap-2.5 h-11 px-4 bg-[#F4F6FB] dark:bg-slate-800 border border-[#D5DDEA] dark:border-slate-700 rounded-full focus-within:border-[#0E2F73] dark:focus-within:border-blue-400">
               <Search className="w-4 h-4 text-[#4A5878] dark:text-slate-400 flex-shrink-0" />
               <input
                 type="search"
@@ -1051,7 +1051,7 @@ export function RentalsManager() {
             <button
               type="button"
               onClick={() => setMobileFilterOpen(!mobileFilterOpen)}
-              className="lg:hidden flex items-center gap-2 px-4 h-11 rounded-full border border-[#D5DDEA] dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-[#0E2F73] dark:text-white"
+              className="lg:hidden flex shrink-0 items-center gap-2 px-4 h-11 rounded-full border border-[#D5DDEA] dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-[#0E2F73] dark:text-white"
             >
               Filters
             </button>

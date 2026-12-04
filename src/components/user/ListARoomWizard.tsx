@@ -380,7 +380,7 @@ export function ListARoomWizard({
       <div className="space-y-5">
         <div className="flex items-center gap-2">
           {STEPS.map((label, i) => (
-            <div key={label} className="flex flex-1 items-center gap-2">
+            <div key={label} className={`flex items-center gap-2 ${i === step ? "flex-auto" : "min-w-0 flex-1"}`}>
               <span
                 className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                   i < step
@@ -392,7 +392,8 @@ export function ListARoomWizard({
               >
                 {i < step ? <Check className="h-3.5 w-3.5" /> : i + 1}
               </span>
-              <span className={`text-xs font-medium ${i === step ? "text-primary-900 dark:text-white" : "text-slate-400"}`}>
+              {/* On a phone only the current step is named, so all five steps fit on one line. */}
+              <span className={`shrink-0 whitespace-nowrap text-xs font-medium ${i === step ? "text-primary-900 dark:text-white" : "hidden text-slate-400 sm:inline"}`}>
                 {label}
               </span>
               {i < STEPS.length - 1 && <span className="h-px flex-1 bg-slate-100 dark:bg-slate-800" />}

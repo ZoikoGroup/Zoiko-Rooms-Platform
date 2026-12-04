@@ -1,4 +1,6 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+/** The API's address (links to files the API serves, e.g. agreement PDFs). */
+export const API_BASE_URL = API_URL;
 
 /** Something the person can do about a refusal: what's wrong, in plain words, and where to fix it
  *  (e.g. the host's authority verification when an agreement can't be created). */
@@ -66,7 +68,7 @@ export async function apiClientFetch<T>(path: string, init?: RequestInit): Promi
       },
     });
   } catch {
-    throw new ApiError(0, "Server disconnected. Please make sure the backend is running and try again.");
+    throw new ApiError(0, "Can't reach Zoiko Rooms. Check your internet connection and try again.");
   }
 
   if (!res.ok) {

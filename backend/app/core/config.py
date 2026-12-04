@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-me"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
+    # "Remember me" on the customer sign-in page (and the Android app): how long that
+    # session lasts. Still ended early by a password change or "sign out other sessions".
+    user_remember_days: int = 30
     # ZR-PAY-LINK-003 Section 8.1: "Sensitive financial fields are encrypted
     # and masked" -- the key for app/core/field_encryption.py's Fernet
     # helper (RentalPaymentInstruction.encrypted_bank_details, the first
@@ -272,6 +275,18 @@ class Settings(BaseSettings):
     # safe for every environment that hasn't explicitly opted in. Set to "smtp" in
     # production to actually send mail; see app/core/mailer.py.
     email_provider: str = "file"
+    # Phone push alerts for the mobile apps (services/push.py). "off" (default) sends
+    # nothing; "expo" sends through Expo's push service (Expo app); "fcm" through
+    # Firebase Cloud Messaging (Capacitor Android app); "both" uses each phone's own kind.
+    # EXPO_PUSH_ACCESS_TOKEN is optional (only if "enhanced push security" is on for the
+    # Expo project) and secret.
+    push_provider: str = "off"
+    expo_push_access_token: str = ""
+    # Firebase: the project id, and the service account key (Firebase console > Project
+    # settings > Service accounts > Generate new private key) as a file path or the JSON
+    # itself. Secret: keep it out of the repository.
+    fcm_project_id: str = ""
+    fcm_service_account: str = ""
     email_from: str = "Zoiko Rooms <no-reply@zoikorooms.com>"
     smtp_host: str = ""
     smtp_port: int = 587
@@ -499,11 +514,28 @@ class Settings(BaseSettings):
         a blank-only value means "not configured"."""
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("email_provider", mode="before")
+    @classmethod
+    def _normalize_email_provider(cls, value):
+        """"SMTP", " smtp " etc. mean smtp. Anything other than file/smtp is a typo
+        that would otherwise silently fall back to the file outbox and send nothing."""
+        normalized = (value or "file").strip().lower() if isinstance(value, str) else value
+        if normalized not in ("file", "smtp"):
+            raise ValueError(f'EMAIL_PROVIDER must be "file" or "smtp", got {value!r}')
+        return normalized
+
     @model_validator(mode="after")
     def _validate_production(self) -> "Settings":
         if not self.is_production:
             return self
         problems: list[str] = []
+        # With EMAIL_PROVIDER=file every email (signup confirmation, password
+        # reset, alerts...) is written to the server's dev_mail_outbox/ and
+        # reported as delivered -- users silently receive nothing.
+        if self.email_provider != "smtp":
+            problems.append('EMAIL_PROVIDER must be "smtp" in production -- "file" never sends email to users')
+        elif not (self.smtp_host and self.smtp_username and self.smtp_password):
+            problems.append("SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD must be set when EMAIL_PROVIDER=smtp")
         if not self.cookie_secure:
             problems.append("COOKIE_SECURE must be true in production")
         if not self.jwt_secret or self.jwt_secret.strip().lower() in PLACEHOLDER_JWT_SECRETS:

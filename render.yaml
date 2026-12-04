@@ -78,22 +78,29 @@ services:
         sync: false
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
-      # "file" writes mail to a local outbox instead of sending -- fine to start,
-      # switch to "smtp" and fill in SMTP_* below once real email is needed.
+      # Production must send real email (signup confirmation, password reset,
+      # alerts...). "file" only writes to the server's disk, and the backend now
+      # refuses to boot in production unless this is "smtp" with SMTP_* set.
       - key: EMAIL_PROVIDER
-        value: file
+        value: smtp
+      # GoDaddy only accepts a From address the SMTP login is allowed to send
+      # as. Keep this matching SMTP_USERNAME (or an alias of that mailbox).
       - key: EMAIL_FROM
         value: "Zoiko Rooms <no-reply@zoikorooms.com>"
+      # Secrets: set in the Render dashboard, never in this file.
       - key: SMTP_HOST
         sync: false
-      - key: SMTP_PORT
-        value: "587"
       - key: SMTP_USERNAME
         sync: false
       - key: SMTP_PASSWORD
         sync: false
-      - key: SMTP_USE_TLS
+      # GoDaddy (smtpout.secureserver.net): implicit SSL on 465, not STARTTLS on 587.
+      - key: SMTP_PORT
+        value: "465"
+      - key: SMTP_USE_SSL
         value: "true"
+      - key: SMTP_USE_TLS
+        value: "false"
 
   # ZR-ENG-CLR-001 Section 1, Rule 7/Section 13: scheduled safety-net sweep
   # for the two lazy expiry clocks (24h accepted-booking confirmation window,

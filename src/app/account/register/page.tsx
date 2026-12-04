@@ -1,5 +1,7 @@
 "use client";
 
+import { AppAuthFrame } from "@/components/app/entry/AppAuthFrame";
+import { useAppView } from "@/lib/app-view";
 import {
   useState,
   type FormEvent,
@@ -240,7 +242,9 @@ function RegisterForm() {
       // A user account is usable immediately -- unlike admins, it needs no approval,
       // so sign straight in and drop the user on their dashboard.
       await userLogin(email.trim(), password);
-      router.push("/account");
+      // The app's role picker sends landlords here with ?next=/account/host.
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.push(next && next.startsWith("/account/") && !next.startsWith("//") && !next.includes("://") ? next : "/account");
       router.refresh();
     } catch (err) {
       setError(
@@ -376,6 +380,15 @@ function AuthCard({ children }: { children: ReactNode }) {
 }
 
 export default function UserRegisterPage() {
+  const { appView } = useAppView();
+  if (appView) {
+    // Phone / Android app: the client's app style around the same form.
+    return (
+      <AppAuthFrame active="register" className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} font-[family-name:var(--font-ibm-plex-sans)]`}>
+        <RegisterForm />
+      </AppAuthFrame>
+    );
+  }
   return (
     <main
       className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} grid min-h-screen grid-cols-1 bg-[#f3f6f9] font-[family-name:var(--font-ibm-plex-sans)] xl:min-h-[900px] xl:grid-cols-[52.01%_minmax(0,1fr)]`}
