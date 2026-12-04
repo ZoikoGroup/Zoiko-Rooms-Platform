@@ -490,13 +490,13 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
           <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/zoikorooms-icon-png.png" alt="" className="h-9 w-9 shrink-0 rounded-xl sm:h-12 sm:w-12 sm:rounded-2xl" draggable={false} />
-              <div className="min-w-0">
+              <img src="/zoikorooms-icon-png.png" alt="" className="h-10 w-10 shrink-0 rounded-xl sm:h-12 sm:w-12 sm:rounded-2xl" draggable={false} />
+              <div className="min-w-0 overflow-hidden">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/logo.webp"
                   alt="Zoiko Rooms"
-                  className="h-4 w-auto max-w-[110px] object-contain object-left sm:h-6 sm:max-w-[180px]"
+                  className="h-5 w-auto max-w-[130px] object-contain object-left sm:h-6 sm:max-w-[180px]"
                   draggable={false}
                 />
                 <p className="hidden truncate text-xs text-slate-500 dark:text-slate-400 sm:block">
