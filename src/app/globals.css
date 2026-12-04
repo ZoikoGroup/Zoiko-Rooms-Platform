@@ -440,3 +440,97 @@ select:not([multiple]):not([size]) {
     animation: none;
   }
 }
+
+/* App view: until React has picked the app or desktop layout, don't flash the desktop
+   one on phones and in the Android app (html[data-appview] is set before first paint). */
+html[data-appview] .zr-desktop-pending {
+  visibility: hidden;
+}
+
+/* App view "Ask Zoiko" button: in the corner, just above the bottom edge. On screens
+   with a sticky bottom bar (.zr-bottom-bar: "Apply to rent", "Continue", ...) it sits
+   above that bar; in a phone browser it also clears the website's bottom tab bar. */
+.zr-chat-fab {
+  bottom: 1rem;
+}
+html:has(.zr-bottom-bar) .zr-chat-fab {
+  bottom: 5.5rem;
+}
+.zr-chat-fab.zr-chat-fab-tabs {
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+html:has(.zr-bottom-bar) .zr-chat-fab.zr-chat-fab-tabs {
+  bottom: calc(9rem + env(safe-area-inset-bottom));
+}
+
+/* App view: no sideways scrolling anywhere (owner's request). Scrolling tab rows wrap
+   onto more lines, and tables become stacked cards (AppNoSideScroll labels the cells).
+   The desktop website is unchanged. */
+html[data-appview] .overflow-x-auto,
+html[data-appview] .overflow-x-scroll {
+  overflow-x: visible !important;
+  flex-wrap: wrap !important;
+}
+html[data-appview] .overflow-x-auto > *,
+html[data-appview] .overflow-x-scroll > * {
+  min-width: 0 !important;
+}
+html[data-appview] table.zr-stacked .whitespace-nowrap {
+  white-space: normal !important;
+}
+html[data-appview] table.zr-stacked,
+html[data-appview] table.zr-stacked tbody,
+html[data-appview] table.zr-stacked tr,
+html[data-appview] table.zr-stacked td,
+html[data-appview] table.zr-stacked th {
+  display: block !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+html[data-appview] table.zr-stacked thead {
+  display: none !important;
+}
+html[data-appview] table.zr-stacked tr {
+  margin-bottom: 0.75rem;
+  border: 1px solid rgb(226 232 240);
+  border-radius: 0.875rem;
+  padding: 0.5rem 0.75rem;
+  background: white;
+}
+html[data-appview].dark table.zr-stacked tr,
+html[data-appview][data-theme="dark"] table.zr-stacked tr {
+  border-color: rgb(255 255 255 / 0.1);
+  background: rgb(15 23 42);
+}
+html[data-appview] table.zr-stacked td {
+  display: flex !important;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.3rem 0 !important;
+  text-align: right;
+  border: 0 !important;
+  overflow-wrap: anywhere;
+}
+html[data-appview] table.zr-stacked td::before {
+  content: attr(data-label);
+  flex-shrink: 0;
+  max-width: 45%;
+  text-align: left;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: rgb(100 116 139);
+}
+html[data-appview] table.zr-stacked td[data-label=""]::before {
+  content: none;
+}
+html[data-appview] body {
+  overflow-x: hidden;
+}
+
+/* App view: website pages without an app-design screen (no .app-screen) get the
+   app's side margins, so their content never touches the screen edges. */
+html[data-appview] main:not(:has(.app-screen)) {
+  padding-left: 1rem;
+  padding-right: 1rem;
+  padding-top: 0.75rem;
+}

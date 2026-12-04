@@ -93,7 +93,7 @@ const DEFAULT_ROOM_PHOTOS = [
   "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=700&q=80",
 ];
 
-function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
+export function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
   const resolvedPhotos =
     item.images && item.images.length > 0
       ? (item.images.map(resolveImageUrl).filter(Boolean) as string[])

@@ -216,6 +216,8 @@
 
 "use client";
 
+import { AppAuthFrame } from "@/components/app/entry/AppAuthFrame";
+import { useAppView } from "@/lib/app-view";
 import {
   useEffect,
   useState,
@@ -231,6 +233,7 @@ import { IBM_Plex_Sans, Manrope, Poppins } from "next/font/google";
 import { applyUserPreferences } from "@/lib/display-preferences";
 import { getUserPreferences } from "@/lib/user-api";
 import { getCurrentUser, userLogin } from "@/lib/user-auth";
+import { APP_VIEW_MAX_WIDTH, hasSeenWelcome, isAndroidAppUserAgent } from "@/lib/app-view";
 import { ApiError } from "@/lib/api-client";
 
 const ibmPlexSans = IBM_Plex_Sans({
@@ -513,8 +516,18 @@ function LoginForm() {
   useEffect(() => {
     let cancelled = false;
     getCurrentUser().then((me) => {
-      if (cancelled || !me) return;
-      router.replace(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+      if (cancelled) return;
+      const next = new URLSearchParams(window.location.search).get("next");
+      if (me) {
+        router.replace(safeNextPath(next));
+        return;
+      }
+      // First run in the app or on a phone, with no page waiting for sign-in: show the
+      // Welcome / Onboarding / Role screens first (the server's guard sends a signed-out
+      // /account straight here, so this is where that first visit lands).
+      if (!next && !hasSeenWelcome() && (isAndroidAppUserAgent(navigator.userAgent) || window.matchMedia(`(max-width: ${APP_VIEW_MAX_WIDTH}px)`).matches)) {
+        router.replace("/account/welcome");
+      }
     });
     return () => {
       cancelled = true;
@@ -732,6 +745,15 @@ function AuthCard({ children }: { children: ReactNode }) {
 }
 
 export default function LoginPage() {
+  const { appView } = useAppView();
+  if (appView) {
+    // Phone / Android app: the client's app style around the same form.
+    return (
+      <AppAuthFrame active="login" className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} font-[family-name:var(--font-ibm-plex-sans)]`}>
+        <LoginForm />
+      </AppAuthFrame>
+    );
+  }
   return (
     <main
       className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} grid min-h-screen grid-cols-1 bg-[#f3f6f9] font-[family-name:var(--font-ibm-plex-sans)] xl:min-h-[900px] xl:grid-cols-[52.01%_minmax(0,1fr)]`}

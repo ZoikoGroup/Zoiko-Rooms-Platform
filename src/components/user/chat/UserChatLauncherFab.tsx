@@ -8,9 +8,11 @@ interface UserChatLauncherFabProps {
   open: boolean;
   onToggle: () => void;
   hasUnread?: boolean;
+  /** Position override, e.g. higher up in the app view so it clears bottom buttons. */
+  className?: string;
 }
 
-export function UserChatLauncherFab({ open, onToggle, hasUnread = false }: UserChatLauncherFabProps) {
+export function UserChatLauncherFab({ open, onToggle, hasUnread = false, className }: UserChatLauncherFabProps) {
   return (
     <button
       type="button"
@@ -18,7 +20,9 @@ export function UserChatLauncherFab({ open, onToggle, hasUnread = false }: UserC
       aria-label={open ? "Close Ask Zoiko AI assistant" : "Open Ask Zoiko AI assistant"}
       title="Ask Zoiko · AI assistant"
       className={cn(
-        "fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full shadow-xl shadow-primary-900/30",
+        // cn() doesn't merge Tailwind classes, so a caller's position replaces the default one.
+        "fixed z-40 flex items-center justify-center rounded-full shadow-xl shadow-primary-900/30",
+        className ?? "bottom-6 right-6 h-14 w-14",
         "bg-accent-600 text-white hover:bg-accent-700",
         "transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
         open && "pointer-events-none scale-0 rotate-90 opacity-0",

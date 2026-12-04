@@ -2064,3 +2064,30 @@ export function getVisitorCurrency(region?: string, tz?: string): Promise<Visito
   const query = params.toString();
   return apiClientFetch<VisitorCurrency>(`/api/public/visitor-currency${query ? `?${query}` : ""}`);
 }
+
+// ------------------------------------------------------------ saved rooms (app "Saved" tab)
+
+export interface SavedListing {
+  listingId: string;
+  savedAt: string;
+  /** False once the room is no longer public; `listing` is then null. */
+  available: boolean;
+  listing: PublicListing | null;
+}
+
+export function listSavedListings(): Promise<SavedListing[]> {
+  return apiClientFetch<SavedListing[]>("/api/users/saved-listings");
+}
+
+/** Just the ids, for filled hearts on search results. */
+export function listSavedListingIds(): Promise<string[]> {
+  return apiClientFetch<string[]>("/api/users/saved-listings/ids");
+}
+
+export function saveListing(listingId: string): Promise<void> {
+  return apiClientFetch<void>(`/api/users/saved-listings/${encodeURIComponent(listingId)}`, { method: "PUT" });
+}
+
+export function unsaveListing(listingId: string): Promise<void> {
+  return apiClientFetch<void>(`/api/users/saved-listings/${encodeURIComponent(listingId)}`, { method: "DELETE" });
+}

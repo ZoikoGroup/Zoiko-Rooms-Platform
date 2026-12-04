@@ -1,3 +1,4 @@
+import { unregisterPushToken } from "@/lib/app/push";
 import { clearDisplayPreferences } from "@/lib/display-preferences";
 import { apiClientFetch } from "@/lib/api-client";
 import { broadcastSessionChange } from "@/lib/session-guard";
@@ -39,6 +40,8 @@ export function userRegister(
 }
 
 export async function userLogout(): Promise<void> {
+  // Android app: stop this phone's push alerts for the account that is signing out.
+  await unregisterPushToken();
   await apiClientFetch("/api/users/logout", { method: "POST" });
   clearDisplayPreferences();
   broadcastSessionChange("user", null);
