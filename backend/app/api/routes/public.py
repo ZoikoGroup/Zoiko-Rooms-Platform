@@ -22,6 +22,19 @@ router = APIRouter(prefix="/api/public", tags=["public"])
 MAX_PUBLIC_LISTINGS_LIMIT = 100
 
 
+@router.get("/listings/{listing_id}/passport")
+def get_public_room_passport(listing_id: str, db: Session = Depends(get_db)):
+    """Room Passport for a public room: which publication checks passed and when, and
+    the kinds of supporting evidence (no documents or personal details). 404 unless the
+    room is publicly listed, exactly like the public listing itself."""
+    from app.services.public_room_passport import build_public_passport
+
+    listing = get_listing(db, listing_id)
+    if listing is None or not is_listing_available(db, listing):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Listing not found")
+    return build_public_passport(db, listing)
+
+
 @router.get("/exchange-rates")
 def get_exchange_rates():
     """Indicative rates so the Find a Room price filter can compare a £ room with a ₹ budget. Not

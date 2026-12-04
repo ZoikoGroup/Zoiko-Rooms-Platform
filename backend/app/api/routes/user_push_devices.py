@@ -1,6 +1,7 @@
 """Phones that receive push alerts for the signed-in user (mobile app).
 
-The app registers its Expo push token after the person turns alerts on, and
+The app registers its push token (Expo app: an Expo token; Capacitor Android app: a
+Firebase Cloud Messaging token) after the person turns alerts on, and
 unregisters it when they sign out. A token moves to whoever registers it last, so a
 shared phone never alerts the previous account."""
 
@@ -20,6 +21,8 @@ from app.schemas.common import CamelModel
 router = APIRouter(prefix="/api/users/push-devices", tags=["user-push-devices"])
 
 _EXPO_TOKEN = re.compile(r"^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,200}\]$")
+# Firebase registration tokens: long, URL-safe text with colons (e.g. "dQw4...:APA91b...").
+_FCM_TOKEN = re.compile(r"^[A-Za-z0-9_:\-]{100,255}$")
 
 
 class _Register(CamelModel):
@@ -28,9 +31,9 @@ class _Register(CamelModel):
 
     @field_validator("token")
     @classmethod
-    def _expo_token(cls, value: str) -> str:
-        if not _EXPO_TOKEN.match(value):
-            raise ValueError("Not an Expo push token")
+    def _push_token(cls, value: str) -> str:
+        if not (_EXPO_TOKEN.match(value) or _FCM_TOKEN.match(value)):
+            raise ValueError("Not a push token")
         return value
 
     @field_validator("platform")
