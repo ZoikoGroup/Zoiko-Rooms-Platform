@@ -256,3 +256,83 @@ describe("UserChatPanel: language and new chats", () => {
     expect(lang).toBe("FR");
   });
 });
+
+describe("UserChatPanel: home screen, empty replies and history titles", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    Element.prototype.scrollTo = vi.fn() as never;
+    Object.values(api).forEach((f) => f.mockReset());
+    api.listUserChatConversations.mockResolvedValue([]);
+    api.createUserChatConversation.mockResolvedValue({ id: 1, title: "New conversation", createdAt: "", updatedAt: new Date().toISOString() });
+    api.streamUserChatMessage.mockImplementation(reply("Hosts are paid after move-in."));
+    api.translateUserChatTexts.mockImplementation(async (texts: string[]) => texts);
+  });
+
+  const HOME: Record<(typeof OTHER)[number], string[]> = {
+    DE: ["Hallo! Ich bin Ask Zoiko", "Zimmer finden", "Verifizierung & Sicherheit", "Beliebte Fragen", "Alle anzeigen"],
+    FR: ["Bonjour ! Je suis Ask Zoiko", "Trouver une chambre", "Vérification et sécurité", "Questions fréquentes", "Tout voir"],
+    ES: ["¡Hola! Soy Ask Zoiko", "Encontrar una habitación", "Verificación y seguridad", "Preguntas populares", "Ver todas"],
+    PT: ["Olá! Sou o Ask Zoiko", "Encontrar um quarto", "Verificação e segurança", "Perguntas populares", "Ver tudo"],
+  };
+  for (const lang of OTHER) {
+    it(`BUG-025: the home screen (greeting, categories, labels) is in ${lang}`, async () => {
+      mount();
+      await pickLanguage(lang);
+      for (const text of HOME[lang]) expect(screen.getAllByText((content) => content.includes(text)).length).toBeGreaterThan(0);
+      expect(screen.queryByText("Popular questions")).toBeNull();
+      expect(screen.queryByText("Account help")).toBeNull();
+      expect(screen.getByLabelText("Message Ask Zoiko")).toHaveAttribute("placeholder", translateChat(lang, "Ask me anything about rooms, listings, payments, or rules…"));
+    });
+  }
+
+  it("BUG-025: back to English restores the English home screen", async () => {
+    mount();
+    await pickLanguage("ES");
+    await pickLanguage("EN");
+    expect(screen.getByText("Popular questions")).toBeInTheDocument();
+    expect(screen.getByText("Verification & safety")).toBeInTheDocument();
+  });
+
+  it("BUG-024: a Verification & safety card whose answer is empty shows an error and Retry", async () => {
+    api.streamUserChatMessage.mockImplementation(async function* () {
+      yield { type: "done", messageId: 1, content: "" };
+    });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: /Verification & safety/ }));
+    expect(await screen.findByText("The assistant didn't return an answer. Please try again.")).toBeInTheDocument();
+    api.streamUserChatMessage.mockImplementation(reply("Verification has three steps."));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Verification has three steps.")).toBeInTheDocument();
+    expect(screen.queryByText("The assistant didn't return an answer. Please try again.")).toBeNull();
+  });
+
+  it("BUG-024: the empty-answer message and Retry follow the chat language", async () => {
+    api.streamUserChatMessage.mockImplementation(async function* () {
+      yield { type: "done", messageId: 1, content: "" };
+    });
+    mount();
+    await pickLanguage("FR");
+    fireEvent.click(screen.getByRole("button", { name: /Vérification et sécurité/ }));
+    expect(await screen.findByText("L'assistant n'a pas fourni de réponse. Veuillez réessayer.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Réessayer" })).toBeInTheDocument();
+  });
+
+  it("BUG-024: the card works the same as typing the question after Hi", async () => {
+    mount();
+    await ask("Hi");
+    await waitFor(() => expect((screen.getByLabelText("Message Ask Zoiko") as HTMLTextAreaElement).disabled).toBe(false));
+    await ask("How does ID, property and host verification work?");
+    expect(api.streamUserChatMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("BUG-036: History shows the first question as the title, not the placeholder", async () => {
+    mount();
+    await ask("How do hosts get paid?");
+    fireEvent.click(screen.getByRole("button", { name: "Conversation history" }));
+    await screen.findByText("Conversations");
+    // the History row carries the question as its title (the follow-up chip is the other match)
+    expect(screen.getAllByRole("button", { name: /How do hosts get paid\?/ }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("New conversation")).toBeNull();
+  });
+});
+

@@ -74,22 +74,25 @@ export function AssistantHome({
           {/* Speech-bubble tail pointing at the assistant */}
           <span aria-hidden="true" className="absolute -left-1.5 top-8 h-4 w-4 rotate-45 rounded-sm bg-white dark:bg-slate-800" />
           <h2 id="ask-zoiko-greeting" className="relative text-xl font-extrabold leading-tight text-slate-900 @lg:text-2xl dark:text-white">
-            {HOME_GREETING.title}
+            {t(HOME_GREETING.title)}
           </h2>
-          <p className="relative text-[15px] font-semibold text-slate-900 @lg:text-base dark:text-slate-100">{HOME_GREETING.subtitle}</p>
-          <p className="relative mt-2 text-[13px] leading-relaxed text-slate-500 @lg:text-sm dark:text-slate-400">{HOME_GREETING.body}</p>
-          <p className="relative mt-2.5 text-sm font-medium text-slate-900 dark:text-slate-100">{HOME_GREETING.question}</p>
+          <p className="relative text-[15px] font-semibold text-slate-900 @lg:text-base dark:text-slate-100">{t(HOME_GREETING.subtitle)}</p>
+          <p className="relative mt-2 text-[13px] leading-relaxed text-slate-500 @lg:text-sm dark:text-slate-400">{t(HOME_GREETING.body)}</p>
+          <p className="relative mt-2.5 text-sm font-medium text-slate-900 dark:text-slate-100">{t(HOME_GREETING.question)}</p>
         </div>
         <p
           aria-hidden="true"
           className="pointer-events-none absolute right-3 top-4 hidden -rotate-12 text-lg leading-tight text-accent-600 @lg:block"
           style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Comic Sans MS", cursive' }}
         >
-          {HOME_GREETING.tagline.map((word, i) => (
-            <span key={word} className="block" style={{ paddingLeft: `${i * 0.6}rem` }}>
+          {HOME_GREETING.tagline.map((english, i) => {
+            const word = t(english);
+            return (
+            <span key={english} className="block" style={{ paddingLeft: `${i * 0.6}rem` }}>
               {word}
             </span>
-          ))}
+            );
+          })}
           <span className="mt-0.5 block h-0.5 w-16 rounded-full bg-accent-600" />
         </p>
       </section>
@@ -113,8 +116,8 @@ export function AssistantHome({
                 <span className={cn("mb-2.5 flex h-11 w-11 items-center justify-center rounded-full", TONES[tone].icon)}>
                   <Icon aria-hidden="true" className="h-5 w-5" strokeWidth={2.4} />
                 </span>
-                <span className="block text-[15px] font-extrabold leading-snug text-slate-900 dark:text-white">{title}</span>
-                <span className="mt-1 block text-xs leading-snug text-slate-500 dark:text-slate-400">{subtitle}</span>
+                <span className="block text-[15px] font-extrabold leading-snug text-slate-900 dark:text-white">{t(title)}</span>
+                <span className="mt-1 block text-xs leading-snug text-slate-500 dark:text-slate-400">{t(subtitle)}</span>
               </span>
               <ChevronRight
                 aria-hidden="true"
@@ -127,7 +130,7 @@ export function AssistantHome({
         <section aria-labelledby="ask-zoiko-popular">
           <div className="mb-2 flex items-center justify-between">
             <h3 id="ask-zoiko-popular" className="text-base font-extrabold text-slate-900 dark:text-white">
-              Popular questions
+              {t("Popular questions")}
             </h3>
             {hasMore && (
               <button
@@ -136,7 +139,7 @@ export function AssistantHome({
                 aria-expanded={showAll}
                 className="flex items-center gap-0.5 text-xs font-medium text-slate-500 hover:underline dark:text-slate-400"
               >
-                {showAll ? "Show fewer" : "See all"}
+                {showAll ? t("Show fewer") : t("See all")}
                 {showAll ? <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" /> : <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />}
               </button>
             )}
