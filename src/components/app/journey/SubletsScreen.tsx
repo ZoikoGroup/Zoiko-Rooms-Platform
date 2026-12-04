@@ -167,6 +167,7 @@ export function SubletsScreen({ selectedId, justSent }: { selectedId?: number; j
     <AppScreen
       title="Sublet requests"
       subtitle="Ask your landlord or agent before subletting your room."
+      back
       footer={
         <AppButton tone="accent" onClick={() => router.push("/account/sublets/new")}>
           <Plus className="h-4 w-4" /> Request to sublet

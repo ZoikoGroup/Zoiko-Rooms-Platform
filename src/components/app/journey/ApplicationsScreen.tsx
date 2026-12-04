@@ -39,7 +39,7 @@ export function ApplicationsScreen() {
   const shown = rows.filter((r) => (filter === "closed" ? r.stage.closed : !r.stage.closed));
 
   return (
-    <AppScreen title="Applications" subtitle="Rooms you've applied for, and what happens next.">
+    <AppScreen back title="Applications" subtitle="Rooms you've applied for, and what happens next.">
       <PillTabs
         tabs={[
           { key: "active", label: `In progress (${rows.filter((r) => !r.stage.closed).length})` },

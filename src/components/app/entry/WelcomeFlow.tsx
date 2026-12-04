@@ -62,10 +62,10 @@ export function WelcomeFlow() {
     router.push(registerHrefForRole(role));
   }
 
-  if (checking) return <div className="min-h-dvh bg-white dark:bg-slate-950" aria-busy="true" />;
+  if (checking) return <div className="min-h-dvh w-full bg-white dark:bg-slate-950" aria-busy="true" />;
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-lg flex-col bg-white dark:bg-slate-950">
+    <div className="mx-auto flex min-h-dvh w-full max-w-lg flex-col bg-white dark:bg-slate-950">
       {step === "welcome" && <WelcomeScreen onStart={() => setStep("onboarding")} onSignIn={signIn} />}
       {step === "onboarding" && <OnboardingScreen onNext={() => setStep("role")} onSignIn={signIn} />}
       {step === "role" && <RoleScreen onPick={pickRole} onBack={() => setStep("onboarding")} onSignIn={signIn} />}

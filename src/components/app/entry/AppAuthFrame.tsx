@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Logo } from "@/components/ui/Logo";
 import { BackButton } from "@/components/app/ui";
+import { getTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -28,6 +30,13 @@ export function AppAuthFrame({
   children: React.ReactNode;
 }) {
   const query = typeof window !== "undefined" ? window.location.search : "";
+  // The sign-in forms are the website's light design (fixed colours), so these screens
+  // stay light; the person's Light / Dark / System choice applies again after sign-in.
+  useEffect(() => {
+    const html = document.documentElement;
+    html.setAttribute("data-theme", "light");
+    return () => html.setAttribute("data-theme", getTheme());
+  }, []);
   return (
     <main className={cn("flex min-h-screen flex-col bg-white dark:bg-slate-950", className)}>
       <div className="px-4 pt-3">

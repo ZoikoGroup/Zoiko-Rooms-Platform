@@ -141,7 +141,7 @@ export function UserSidebar({
 
         <div className="relative flex items-center justify-between px-5 py-5">
           <div className={cn(collapsed && "lg:hidden")}>
-            <Logo variant="light" href="/account" imgClassName="h-8 w-auto object-contain" />
+            <Logo variant="light" href="/account" imgClassName="h-6 w-auto object-contain" />
           </div>
           {collapsed && (
             <span className="mx-auto hidden h-9 w-9 items-center justify-center rounded-xl bg-primary-700 font-heading text-sm font-extrabold text-white lg:flex">

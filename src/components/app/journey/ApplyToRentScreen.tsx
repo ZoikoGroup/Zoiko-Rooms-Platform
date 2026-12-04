@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, ClipboardCheck } from "lucide-react";
+import { CheckCircle2, ClipboardCheck, ShieldAlert } from "lucide-react";
 import { AppButton, AppEmpty, AppError, AppLoading, AppScreen, KeyValues, Notice, StepList, type StepState } from "@/components/app/ui";
 import { AppCheck, AppField, ErrorText, RoomSummary, appInput } from "@/components/app/journey/shared";
 import { isApplicationOpen } from "@/lib/applications";
@@ -16,6 +16,7 @@ import {
 } from "@/lib/app/journey-api";
 import type { PublicListing } from "@/lib/types";
 import { mapListingToFindARoomItem } from "@/components/user/RentBrowser";
+import { useUserSession } from "@/components/user/UserSessionContext";
 import { errorMessage, getPublicListing, listRentalApplications, submitRentalApplication } from "@/lib/user-api";
 import { formatCurrency, formatDate, todayIsoDate } from "@/lib/utils";
 
@@ -26,6 +27,7 @@ import { formatCurrency, formatDate, todayIsoDate } from "@/lib/utils";
  * clearly labelled, because the application has no separate fields for them.
  */
 export function ApplyToRentScreen({ listingId }: { listingId: string }) {
+  const { identityVerified, identityStatus, loading: sessionLoading } = useUserSession();
   const [listing, setListing] = useState<PublicListing | null>(null);
   const [alreadyApplied, setAlreadyApplied] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -152,6 +154,22 @@ export function ApplyToRentScreen({ listingId }: { listingId: string }) {
     }
   }
 
+  // The backend only accepts applications from people who verified their identity: say so
+  // before they fill in the steps, with the way to do it.
+  const identityInReview = identityStatus === "pending";
+  const verifyFirst = !sessionLoading && !identityVerified && (
+    <Notice tone="warning" icon={<ShieldAlert className="h-5 w-5" />} title={identityInReview ? "Your identity check is in review" : "Verify your identity to apply"}>
+      <p>
+        {identityInReview
+          ? "You can fill in your application now and send it once your identity is approved."
+          : "You can fill in your application now, but you need a verified identity before you can send it."}
+      </p>
+      <AppButton href="/account/identity" full={false} className="mt-2">
+        {identityInReview ? "View status" : "Verify identity"}
+      </AppButton>
+    </Notice>
+  );
+
   // ----------------------------------------------------------- step overview
   if (!open) {
     const steps = APPLY_STEPS.map((s) => ({
@@ -165,6 +183,7 @@ export function ApplyToRentScreen({ listingId }: { listingId: string }) {
     return (
       <AppScreen title="Apply to rent" back={back} footer={<AppButton onClick={() => openStep(firstOpen)}>Continue</AppButton>}>
         {summary}
+        {verifyFirst && <div className="mt-4">{verifyFirst}</div>}
         <div className="mt-4">
           <StepList steps={steps} />
         </div>
@@ -198,7 +217,7 @@ export function ApplyToRentScreen({ listingId }: { listingId: string }) {
       <div className="space-y-4">
         {open === "about" && (
           <>
-            <AppField label="Introduce yourself to the host" hint="Who you are and why you're moving. The host reads this first.">
+            <AppField label="Introduce yourself to the host (optional)" hint="Who you are and why you're moving. The host reads this first.">
               <textarea
                 rows={5}
                 value={form.about}
@@ -275,7 +294,8 @@ export function ApplyToRentScreen({ listingId }: { listingId: string }) {
           </>
         )}
 
-        <ErrorText>{error}</ErrorText>
+        {isReview && verifyFirst}
+        <ErrorText>{error.replace(/\s+--\s+/g, ". ").replace(/\.\s+you/, ". You")}</ErrorText>
       </div>
     </AppScreen>
   );

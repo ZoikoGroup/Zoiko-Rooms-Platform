@@ -39,8 +39,9 @@ export function MessageThreadScreen() {
   }
 
   return (
-    <AppScreen title={name} subtitle={listing || undefined} back="/account/messages">
+    <AppScreen title={name} subtitle={listing || undefined} back="/account/messages" fill>
       <RentalChatThread
+        variant="app"
         key={`${side}-${applicationId}-${guestId ?? ""}`}
         load={load}
         send={send}

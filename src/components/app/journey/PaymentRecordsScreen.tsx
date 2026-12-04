@@ -9,7 +9,7 @@ import { ErrorText } from "@/components/app/journey/shared";
 import { EVIDENCE_ACCEPT, EVIDENCE_MAX_MB } from "@/components/user/payment-methods/PaymentMethodFields";
 import { latestOwnRecord, monthLabel, paymentChip } from "@/lib/app/journey-api";
 import type { RentalPaymentObligation } from "@/lib/types";
-import { errorMessage, listMyRentalPaymentObligations, listRentalPaymentEvidence, uploadRentalPaymentEvidence } from "@/lib/user-api";
+import { errorMessage, getOccupancy, listMyRentalPaymentObligations, listRentalPaymentEvidence, uploadRentalPaymentEvidence } from "@/lib/user-api";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 const EVIDENCE_TYPES = ["application/pdf", "image/jpeg", "image/png"];
@@ -35,8 +35,22 @@ export function PaymentRecordsScreen({ occupancyId }: { occupancyId?: number }) 
     setLoading(true);
     setError("");
     try {
-      const page = await listMyRentalPaymentObligations(undefined, { limit: 100, offset: 0, ...(occupancyId ? { occupancyId } : {}) });
-      const list = [...page.items].sort((a, b) => b.dueDate.localeCompare(a.dueDate));
+      // One rental: its recurring rent is filed under the tenancy, but the first month's
+      // rent and the deposit are filed under its agreement, so load both and merge.
+      let raw: RentalPaymentObligation[];
+      if (occupancyId) {
+        const occ = await getOccupancy(occupancyId).catch(() => null);
+        const [byOcc, byAgreement] = await Promise.all([
+          listMyRentalPaymentObligations(undefined, { limit: 100, offset: 0, occupancyId }),
+          occ?.agreementId ? listMyRentalPaymentObligations(undefined, { limit: 100, offset: 0, agreementId: occ.agreementId }) : null,
+        ]);
+        const byId = new Map<number, RentalPaymentObligation>();
+        for (const o of [...byOcc.items, ...(byAgreement?.items ?? [])]) byId.set(o.id, o);
+        raw = [...byId.values()];
+      } else {
+        raw = (await listMyRentalPaymentObligations(undefined, { limit: 100, offset: 0 })).items;
+      }
+      const list = [...raw].sort((a, b) => b.dueDate.localeCompare(a.dueDate));
       setItems(list);
       // Receipt counts for each payment's latest own record (a handful of small calls).
       const counts: Record<number, number> = {};
@@ -111,7 +125,7 @@ export function PaymentRecordsScreen({ occupancyId }: { occupancyId?: number }) 
   return (
     <AppScreen
       title="Payment records"
-      back={occupancyId ? `/account/rentals/${occupancyId}` : undefined}
+      back={occupancyId ? `/account/rentals/${occupancyId}` : true}
       footer={
         !loading && !error && items.length > 0 ? (
           <div className="space-y-2">

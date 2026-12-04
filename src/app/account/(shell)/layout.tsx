@@ -7,6 +7,7 @@ import { UserSidebar } from "@/components/user/UserSidebar";
 import { UserTopbar } from "@/components/user/UserTopbar";
 import { UserChatPanel } from "@/components/user/chat/UserChatPanel";
 import { UserChatLauncherFab } from "@/components/user/chat/UserChatLauncherFab";
+import { AppFileLinks } from "@/components/app/AppFileLinks";
 import { AppTabBar, useTabMode } from "@/components/app/AppTabBar";
 import { AppShellProvider } from "@/components/app/AppShellContext";
 import { AppNoSideScroll } from "@/components/app/AppNoSideScroll";
@@ -53,6 +54,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
       <UserGuard>
         <AppShellProvider value={shellApi}>
           <AppNoSideScroll />
+          {inAndroidApp && <AppFileLinks />}
           <div className="min-h-screen bg-white dark:bg-slate-950">
             <UserSidebar
               collapsed={false}
@@ -74,12 +76,15 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
           <UserChatPanel open={chatOpen} onClose={() => setChatOpen(false)} onUnread={handleUnread} />
           {/* "Ask Zoiko" assistant: bottom right; moves up above a screen's sticky bottom
               buttons (and the phone browser's tab bar) so it never covers them (globals.css). */}
-          <UserChatLauncherFab
-            open={chatOpen}
-            onToggle={() => setChatOpen((o) => !o)}
-            hasUnread={hasUnread}
-            className={inAndroidApp ? "zr-chat-fab right-4 h-12 w-12" : "zr-chat-fab zr-chat-fab-tabs right-4 h-12 w-12"}
-          />
+          {/* Hidden while the side menu is open, so it never floats over the menu's backdrop. */}
+          {!mobileOpen && (
+            <UserChatLauncherFab
+              open={chatOpen}
+              onToggle={() => setChatOpen((o) => !o)}
+              hasUnread={hasUnread}
+              className={inAndroidApp ? "zr-chat-fab right-4 h-12 w-12" : "zr-chat-fab zr-chat-fab-tabs right-4 h-12 w-12"}
+            />
+          )}
         </AppShellProvider>
       </UserGuard>
     );

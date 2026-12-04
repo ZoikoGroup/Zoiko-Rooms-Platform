@@ -3,16 +3,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CalendarDays, ChevronDown, Clock, FileText, Headphones, MapPin, Menu, MessageCircle, ShieldCheck } from "lucide-react";
+import { ChevronDown, Clock, FileText, Headphones, MapPin, Menu, MessageCircle, ShieldCheck } from "lucide-react";
 import { AppButton, AppCard, AppHero, IconButton } from "@/components/app/ui";
 import { useAppShell } from "@/components/app/AppShellContext";
 import { BottomSheet } from "@/components/app/discovery/RoomCard";
+import { MoveInField } from "@/components/app/discovery/MoveInField";
 import { StayChooser } from "@/components/app/discovery/StayChooser";
 import { Logo } from "@/components/ui/Logo";
 import { useUserSession } from "@/components/user/UserSessionContext";
-import { homeSearchHref, shortDate, stayLabel } from "@/lib/app/discovery-search";
+import { homeSearchHref, stayLabel } from "@/lib/app/discovery-search";
 import { profilePhotoUrl } from "@/lib/user-api";
-import { cn, todayIsoDate } from "@/lib/utils";
+import { todayIsoDate } from "@/lib/utils";
 
 const TRUST = [
   { icon: ShieldCheck, label: "Verified profiles", href: "/account/identity" },
@@ -44,7 +45,7 @@ export function RenterHome() {
   const [stayOpen, setStayOpen] = useState(false);
 
   return (
-    <div className="min-h-full bg-white dark:bg-slate-950">
+    <div className="app-screen min-h-full bg-white dark:bg-slate-950">
       <header className="flex items-center gap-2 px-4 pt-3 pb-2">
         <IconButton label="Open menu" onClick={openMenu}>
           <Menu className="h-6 w-6" />
@@ -96,25 +97,7 @@ export function RenterHome() {
             />
           </label>
           <div className="grid grid-cols-2 gap-3">
-            <label className="relative rounded-xl border border-slate-200 bg-white px-3 py-1.5 focus-within:border-primary-500 dark:border-white/15 dark:bg-slate-900">
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400">Move-in date</span>
-              <span className="flex h-7 items-center gap-1.5">
-                <CalendarDays className="h-4 w-4 shrink-0 text-slate-400" />
-                <span className={cn("min-w-0 flex-1 truncate text-sm", moveIn ? "text-slate-800 dark:text-white" : "text-slate-400")}>
-                  {shortDate(moveIn) || "Any date"}
-                </span>
-                <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
-              </span>
-              {/* The phone's own calendar opens on tap; the styled text above shows the choice. */}
-              <input
-                type="date"
-                aria-label="Move-in date"
-                value={moveIn}
-                min={today}
-                onChange={(e) => setMoveIn(e.target.value)}
-                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 dark:[color-scheme:dark]"
-              />
-            </label>
+            <MoveInField value={moveIn} min={today} onChange={setMoveIn} />
             <button
               type="button"
               onClick={() => setStayOpen(true)}

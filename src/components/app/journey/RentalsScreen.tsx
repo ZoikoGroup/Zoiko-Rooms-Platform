@@ -39,7 +39,7 @@ export function RentalsScreen() {
   }, [load]);
 
   return (
-    <AppScreen title="Rentals" subtitle="A complete record of each tenancy, from application to move-out.">
+    <AppScreen back title="Rentals" subtitle="A complete record of each tenancy, from application to move-out.">
       <div className="space-y-3">
         {loading ? (
           <AppLoading />

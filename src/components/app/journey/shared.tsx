@@ -10,9 +10,13 @@ import { resolveImageUrl } from "@/lib/utils";
  * reached with ?full=1, so nothing the website can do is lost in the app.
  */
 export function FullPage({ title, back, children }: { title: string; back: string; children: React.ReactNode }) {
+  // The website page brings its own heading ("My Applications"), so the app header is
+  // just the back arrow; the title names the region for screen readers.
   return (
-    <AppScreen title={title} back={back}>
-      <div className="-mx-4 min-w-0 overflow-x-hidden px-4">{children}</div>
+    <AppScreen back={back}>
+      <section aria-label={title} className="-mx-4 min-w-0 overflow-x-hidden px-4">
+        {children}
+      </section>
     </AppScreen>
   );
 }

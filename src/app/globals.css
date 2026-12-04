@@ -462,6 +462,13 @@ html:has(.zr-bottom-bar) .zr-chat-fab {
 html:has(.zr-bottom-bar) .zr-chat-fab.zr-chat-fab-tabs {
   bottom: calc(9rem + env(safe-area-inset-bottom));
 }
+/* A message thread's typing bar and note are taller than a button bar. */
+html:has(.zr-composer) .zr-chat-fab {
+  bottom: 8rem;
+}
+html:has(.zr-composer) .zr-chat-fab.zr-chat-fab-tabs {
+  bottom: calc(11.5rem + env(safe-area-inset-bottom));
+}
 
 /* App view: no sideways scrolling anywhere (owner's request). Scrolling tab rows wrap
    onto more lines, and tables become stacked cards (AppNoSideScroll labels the cells).
@@ -527,7 +534,8 @@ html[data-appview] body {
   overflow-x: hidden;
 }
 
-/* App view: website pages without an app-design screen (no .app-screen) get the
+/* App view: website pages without an app-design screen (no .app-screen; every app
+   screen root carries it, as AppScreen does) get the
    app's side margins, so their content never touches the screen edges. */
 html[data-appview] main:not(:has(.app-screen)) {
   padding-left: 1rem;

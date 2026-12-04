@@ -21,7 +21,7 @@ interface LogoProps {
   adminBranding?: boolean;
 }
 
-export function Logo({ src, href = "/", className, imgClassName, adminBranding = false }: LogoProps) {
+export function Logo({ src, href = "/", variant = "dark", className, imgClassName, adminBranding = false }: LogoProps) {
   const [storedLogo, setStoredLogo] = useState("");
 
   useEffect(() => {
@@ -41,7 +41,14 @@ export function Logo({ src, href = "/", className, imgClassName, adminBranding =
   const resolvedSrc = src || storedLogo || DEFAULT_LOGO;
 
   return (
-    <Link href={href} className={`inline-flex items-center ${className ?? ""}`}>
+    // variant="light" is for dark (navy) panels, and the default logo in dark mode: the
+    // logo's navy lettering sits on a white backing there, so it stays readable.
+    <Link
+      href={href}
+      className={`inline-flex items-center ${
+        variant === "light" ? "rounded-xl bg-white px-2.5 py-1.5 shadow-sm" : "dark:rounded-lg dark:bg-white dark:px-2 dark:py-1"
+      } ${className ?? ""}`}
+    >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={resolvedSrc} alt="Zoiko Rooms" className={imgClassName ?? "h-9 w-auto object-contain"} />
     </Link>

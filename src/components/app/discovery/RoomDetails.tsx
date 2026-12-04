@@ -5,11 +5,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Bath, BedDouble, ChevronLeft, ChevronRight, Heart, MapPin, Share2, ShieldCheck, Sofa, Users, Wifi, Receipt, SearchX } from "lucide-react";
 import { AppButton, AppEmpty, AppError, AppLoading, BackButton, formatMoney, VerifiedBadges } from "@/components/app/ui";
 import { HeartButton } from "@/components/app/discovery/RoomCard";
+import { ShareSheet } from "@/components/app/ShareSheet";
 import { useSavedRooms } from "@/components/app/discovery/useSavedRooms";
 import { mapListingToFindARoomItem, type FindARoomItem } from "@/components/user/RentBrowser";
 import { ApiError } from "@/lib/api-client";
 import { isApplicationOpen } from "@/lib/applications";
 import { roomFacts, shortDate, type RoomFactKey } from "@/lib/app/discovery-search";
+import { shareLink } from "@/lib/app/share";
 import { getCurrentUser } from "@/lib/user-auth";
 import { errorMessage, getPublicListing, listRentalApplications } from "@/lib/user-api";
 import type { PublicListing } from "@/lib/types";
@@ -31,6 +33,7 @@ export function RoomDetails({ listingId, variant = "account" }: { listingId: str
   const [applied, setApplied] = useState(false);
   const [error, setError] = useState("");
   const [notFound, setNotFound] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [photo, setPhoto] = useState(0);
   const { saved, toggle, error: saveError } = useSavedRooms();
@@ -66,14 +69,14 @@ export function RoomDetails({ listingId, variant = "account" }: { listingId: str
   if (loading) return <AppLoading label="Loading room…" />;
   if (notFound)
     return (
-      <div className="px-4 pt-3">
+      <div className="app-screen px-4 pt-3">
         <BackButton to={variant === "public" ? "/find-a-room" : "/account/rent"} />
         <AppEmpty icon={<SearchX />} title="This room isn't available" text="It may have been let or taken off Zoiko Rooms." action={<AppButton href={variant === "public" ? "/find-a-room" : "/account/rent"}>Find other rooms</AppButton>} />
       </div>
     );
   if (error || !listing || !room)
     return (
-      <div className="px-4 pt-3">
+      <div className="app-screen px-4 pt-3">
         <BackButton />
         <AppError message={error || "Couldn't load this room."} onRetry={load} />
       </div>
@@ -83,18 +86,13 @@ export function RoomDetails({ listingId, variant = "account" }: { listingId: str
   const isSaved = !!saved?.has(listingId);
   const available = room.availableDate <= todayIsoDate() ? "Available now" : `Available from ${shortDate(room.availableDate)}`;
 
+  const shareUrl = typeof window === "undefined" ? "" : window.location.origin + `/listings/${id}`;
   const share = async () => {
-    const url = window.location.origin + `/listings/${id}`;
-    try {
-      if (navigator.share) await navigator.share({ title: room.title, url });
-      else await navigator.clipboard.writeText(url);
-    } catch {
-      /* the person closed the share sheet */
-    }
+    if ((await shareLink(room.title, shareUrl)) === "fallback") setShareOpen(true);
   };
 
   return (
-    <div className="flex min-h-full flex-col bg-white dark:bg-slate-950">
+    <div className="app-screen flex min-h-full flex-col bg-white dark:bg-slate-950">
       <div className="relative">
         {/* One photo at a time with previous / next buttons: no sideways scrolling in the app. */}
         <div className="relative aspect-[4/3] overflow-hidden bg-slate-100 dark:bg-white/5">
@@ -227,6 +225,7 @@ export function RoomDetails({ listingId, variant = "account" }: { listingId: str
           </AppButton>
         )}
       </div>
+      <ShareSheet open={shareOpen} title={room.title} url={shareUrl} onClose={() => setShareOpen(false)} />
     </div>
   );
 }

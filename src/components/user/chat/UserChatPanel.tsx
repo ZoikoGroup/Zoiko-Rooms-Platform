@@ -34,6 +34,7 @@ import { MarkdownMessage } from "@/components/admin/chat/MarkdownMessage";
 import { AssistantAvatar } from "@/components/chat/AssistantAvatar";
 import { ExternalDiscoveryCard } from "@/components/user/chat/ExternalDiscoveryCard";
 import { AssistantHome } from "@/components/user/chat/AssistantHome";
+import { stripCitationMarkers } from "@/lib/chat-text";
 import { AssistantStatus } from "@/components/user/chat/AssistantStatus";
 import { ChatHeaderMenu } from "@/components/user/chat/ChatHeaderMenu";
 import { ChatLanguageMenu } from "@/components/user/chat/ChatLanguageMenu";
@@ -609,7 +610,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                 {synthesis.isSupported && (
                   <div className="ml-9 mt-1 flex">
                     <button
-                      onClick={() => synthesis.speak(String(message.id), message.content)}
+                      onClick={() => synthesis.speak(String(message.id), stripCitationMarkers(message.content))}
                       aria-label={synthesis.speakingId === String(message.id) ? "Stop reading" : "Read aloud"}
                       title={synthesis.speakingId === String(message.id) ? "Stop reading" : "Read aloud"}
                       className={cn(
@@ -747,7 +748,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
               }}
               rows={1}
               aria-label="Message Ask Zoiko"
-              placeholder={speech.isListening ? "Listening…" : appView ? "Ask Zoiko anything…" : "Ask me anything about rooms, listings, payments, or rules…"}
+              placeholder={t(speech.isListening ? "Listening…" : appView ? "Ask Zoiko anything…" : "Ask me anything about rooms, listings, payments, or rules…")}
               disabled={sending}
               className="max-h-32 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 text-sm text-slate-700 outline-none placeholder:text-slate-400 disabled:opacity-60 dark:text-slate-200"
             />
@@ -790,9 +791,9 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             )}
           </form>
           <p className="mt-2.5 text-center text-[10px] leading-relaxed text-slate-400 dark:text-slate-500">
-            Provides information and helps you use Zoiko Rooms. It does not make platform decisions.
+            {t("Provides information and helps you use Zoiko Rooms. It does not make platform decisions.")}
             <br />
-            Zoiko Rooms is a trading name of Zoiko Realty Group.
+            {t("Zoiko Rooms is a trading name of Zoiko Realty Group.")}
           </p>
         </footer>
 

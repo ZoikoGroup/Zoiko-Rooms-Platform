@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, CalendarDays, ChevronDown, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import { AppButton, AppEmpty, AppError, AppLoading, BackButton } from "@/components/app/ui";
 import { BottomSheet, RoomCard, SheetOption } from "@/components/app/discovery/RoomCard";
+import { MoveInField } from "@/components/app/discovery/MoveInField";
 import { StayChooser } from "@/components/app/discovery/StayChooser";
 import { useSavedRooms } from "@/components/app/discovery/useSavedRooms";
 import {
@@ -89,7 +90,15 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
     [data, filters, priceCurrency, today],
   );
 
-  const roomTypes = useMemo(() => Array.from(new Set((data?.rooms ?? []).map((r) => r.roomType).filter(Boolean))).sort(), [data]);
+  // One choice per room type, whatever its capitals ("Private Room" and "Private room" are one).
+  const roomTypes = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const r of data?.rooms ?? []) {
+      const t = (r.roomType || "").trim();
+      if (t && !byKey.has(t.toLowerCase())) byKey.set(t.toLowerCase(), t);
+    }
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+  }, [data]);
 
   const openSheet = (s: Sheet) => {
     setDraft(filters);
@@ -104,7 +113,7 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
   const dateText = `${filters.moveIn === today ? "Now" : shortDate(filters.moveIn)}`;
 
   return (
-    <div className="min-h-full bg-white dark:bg-slate-950">
+    <div className="app-screen min-h-full bg-white dark:bg-slate-950">
       <header className="sticky top-0 z-20 space-y-2 border-b border-slate-100 bg-white px-4 pt-3 pb-3 dark:border-white/10 dark:bg-slate-950">
         <div className="flex items-center gap-1">
           <BackButton to={variant === "public" ? undefined : "/account"} />
@@ -164,7 +173,7 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
         </div>
       </header>
 
-      <div className="px-4 pt-3 pb-8">
+      <div className="px-4 pt-3 pb-24">
         {error ? (
           <AppError message={error} onRetry={load} />
         ) : !data ? (
@@ -217,14 +226,7 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
       </div>
 
       <BottomSheet open={sheet === "dates"} title="Move-in and stay" onClose={() => setSheet(null)} footer={<AppButton onClick={applyDraft}>Show rooms</AppButton>}>
-        <label className="block text-xs font-semibold text-slate-500">Move-in date</label>
-        <input
-          type="date"
-          min={today}
-          value={draft.moveIn}
-          onChange={(e) => setDraft({ ...draft, moveIn: e.target.value || today })}
-          className="mt-1 h-11 w-full rounded-xl border border-slate-200 px-3 text-sm dark:border-white/15 dark:bg-slate-900 dark:text-white dark:[color-scheme:dark]"
-        />
+        <MoveInField value={draft.moveIn} min={today} onChange={(v) => setDraft({ ...draft, moveIn: v || today })} />
         <div className="mt-4 text-xs font-semibold text-slate-500">Length of stay</div>
         <div className="mt-1">
           <StayChooser value={draft.stayMonths} onChange={(m) => setDraft({ ...draft, stayMonths: m })} />

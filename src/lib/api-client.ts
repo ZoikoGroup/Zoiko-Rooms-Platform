@@ -1,4 +1,6 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+/** The API's address (links to files the API serves, e.g. agreement PDFs). */
+export const API_BASE_URL = API_URL;
 
 /** Something the person can do about a refusal: what's wrong, in plain words, and where to fix it
  *  (e.g. the host's authority verification when an agreement can't be created). */

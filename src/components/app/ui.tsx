@@ -23,6 +23,7 @@ export function AppScreen({
   footer,
   children,
   className,
+  fill = false,
 }: {
   title?: React.ReactNode;
   subtitle?: React.ReactNode;
@@ -34,11 +35,19 @@ export function AppScreen({
   footer?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  /** Exactly one screen tall, content stretched (a chat: list scrolls, typing bar at the bottom). */
+  fill?: boolean;
 }) {
   return (
-    <div className={cn("app-screen flex min-h-[calc(100dvh-var(--zr-tabbar,0px))] flex-col bg-white dark:bg-slate-950", className)}>
+    <div
+      className={cn(
+        "app-screen flex flex-col bg-white dark:bg-slate-950",
+        fill ? "h-[calc(100dvh-var(--zr-tabbar,0px))]" : "min-h-[calc(100dvh-var(--zr-tabbar,0px))]",
+        className
+      )}
+    >
       {(title || back || action) && <AppHeader title={title} subtitle={subtitle} back={back} action={action} />}
-      <div className="flex-1 px-4 pb-6">{children}</div>
+      <div className={fill ? "flex min-h-0 flex-1 flex-col px-4 pb-3" : "flex-1 px-4 pb-24"}>{children}</div>
       {footer && (
         <div className="zr-bottom-bar sticky bottom-[var(--zr-tabbar,0px)] z-10 border-t border-slate-100 bg-white/95 px-4 py-3 backdrop-blur dark:border-white/10 dark:bg-slate-950/95">
           {footer}

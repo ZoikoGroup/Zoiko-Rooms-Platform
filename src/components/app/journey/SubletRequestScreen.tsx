@@ -1,5 +1,6 @@
 "use client";
 
+import { MoveInField } from "@/components/app/discovery/MoveInField";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Repeat } from "lucide-react";
@@ -182,14 +183,10 @@ export function SubletRequestScreen({ occupancyId }: { occupancyId?: number }) {
 
         <SectionTitle>Requested dates</SectionTitle>
         <div className="grid grid-cols-2 gap-3">
-          <AppField label="From">
-            <input type="date" value={from} min={chosen.moveInDate ?? undefined} max={chosen.expectedEndDate ?? undefined} onChange={(e) => setFrom(e.target.value)} className={appInput} />
-          </AppField>
-          <AppField label="To">
-            <input type="date" value={to} min={from || undefined} max={chosen.expectedEndDate ?? undefined} onChange={(e) => setTo(e.target.value)} className={appInput} />
-          </AppField>
+          <MoveInField label="From" emptyLabel="Choose date" value={from} min={chosen.moveInDate ?? undefined} max={chosen.expectedEndDate ?? undefined} onChange={setFrom} />
+          <MoveInField label="To" emptyLabel="Choose date" value={to} min={from || undefined} max={chosen.expectedEndDate ?? undefined} onChange={setTo} />
         </div>
-        {chosen.expectedEndDate && <p className="-mt-2 text-[11px] text-slate-500">Your rental ends {formatDate(chosen.expectedEndDate)}.</p>}
+        {chosen.expectedEndDate && <p className="text-[11px] text-slate-500">Your rental ends {formatDate(chosen.expectedEndDate)}.</p>}
 
         <AppField label="Reason for sublet">
           <select value={reason} onChange={(e) => setReason(e.target.value)} className={appInput}>
