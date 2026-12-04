@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, CalendarDays, ChevronDown, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import { AppButton, AppEmpty, AppError, AppLoading, BackButton } from "@/components/app/ui";
 import { BottomSheet, RoomCard, SheetOption } from "@/components/app/discovery/RoomCard";
+import { StayChooser } from "@/components/app/discovery/StayChooser";
 import { useSavedRooms } from "@/components/app/discovery/useSavedRooms";
 import {
   ACCESSIBILITY_VALUES,
@@ -16,7 +17,7 @@ import {
   type RoomFilters,
 } from "@/lib/find-a-room-filters";
 import { dominantCurrency, priceStepsFor } from "@/lib/find-a-room-search";
-import { activeFilterCount, searchRooms, shortDate, STAY_OPTIONS, stayLabel } from "@/lib/app/discovery-search";
+import { activeFilterCount, searchRooms, shortDate, stayLabel } from "@/lib/app/discovery-search";
 import { loadDiscoveryData, type DiscoveryData } from "@/lib/app/discovery-api";
 import { getCurrentUser } from "@/lib/user-auth";
 import { errorMessage } from "@/lib/user-api";
@@ -225,9 +226,9 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
           className="mt-1 h-11 w-full rounded-xl border border-slate-200 px-3 text-sm dark:border-white/15 dark:bg-slate-900 dark:text-white dark:[color-scheme:dark]"
         />
         <div className="mt-4 text-xs font-semibold text-slate-500">Length of stay</div>
-        {STAY_OPTIONS.map((o) => (
-          <SheetOption key={o.value} label={o.label} selected={draft.stayMonths === o.value} onClick={() => setDraft({ ...draft, stayMonths: o.value })} />
-        ))}
+        <div className="mt-1">
+          <StayChooser value={draft.stayMonths} onChange={(m) => setDraft({ ...draft, stayMonths: m })} />
+        </div>
       </BottomSheet>
 
       <BottomSheet open={sheet === "price"} title="Monthly rent" onClose={() => setSheet(null)} footer={<AppButton onClick={applyDraft}>Show rooms</AppButton>}>

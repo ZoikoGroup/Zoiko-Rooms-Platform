@@ -37,7 +37,7 @@ describe("homeSearchHref", () => {
 
   it("leaves defaults out and ignores bad input", () => {
     expect(homeSearchHref("/account/rent", { place: "", moveIn: "", stayMonths: 0 }, TODAY)).toBe("/account/rent");
-    expect(homeSearchHref("/account/rent", { place: "", moveIn: "nope", stayMonths: 5 }, TODAY)).toBe("/account/rent");
+    expect(homeSearchHref("/account/rent", { place: "", moveIn: "nope", stayMonths: 99 }, TODAY)).toBe("/account/rent");
   });
 });
 
@@ -72,6 +72,9 @@ describe("labels", () => {
   it("names stays and dates as the design does", () => {
     expect(stayLabel(0)).toBe("1+ month");
     expect(stayLabel(3)).toBe("3 months");
+    expect(stayLabel(1)).toBe("1 month");
+    expect(stayLabel(7)).toBe("7 months");
+    expect(stayLabel(500)).toBe("1+ month");
     expect(shortDate("2025-06-01")).toBe("1 Jun 2025");
     expect(shortDate("")).toBe("");
   });

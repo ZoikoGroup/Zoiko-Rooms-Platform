@@ -496,7 +496,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                 <img
                   src="/logo.webp"
                   alt="Zoiko Rooms"
-                  className="h-5 w-auto max-w-[130px] object-contain object-left sm:h-6 sm:max-w-[180px]"
+                  className="h-5 w-auto max-w-[130px] object-contain object-left sm:h-6 sm:max-w-[180px] dark:box-content dark:rounded-md dark:bg-white dark:px-1.5 dark:py-0.5"
                   draggable={false}
                 />
                 <p className="hidden truncate text-xs text-slate-500 dark:text-slate-400 sm:block">

@@ -119,8 +119,11 @@ export function BottomSheet({
   return (
     <div className="fixed inset-0 z-50 flex items-end" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" aria-label="Close" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
-      <div className="relative max-h-[85vh] w-full overflow-y-auto rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] dark:bg-slate-900">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-4 py-3 dark:border-white/10 dark:bg-slate-900">
+      <div className="animate-sheet-up relative max-h-[85vh] w-full overflow-y-auto rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl dark:bg-slate-900">
+        <div className="sticky top-0 z-10 bg-white dark:bg-slate-900">
+          <span aria-hidden="true" className="mx-auto mt-2 block h-1 w-10 rounded-full bg-slate-200 dark:bg-white/20" />
+        </div>
+        <div className="sticky top-3 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-4 pb-3 pt-1 dark:border-white/10 dark:bg-slate-900">
           <h2 className="text-base font-bold text-primary-700 dark:text-white">{title}</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10">
             <X className="h-5 w-5" />
@@ -134,16 +137,40 @@ export function BottomSheet({
 }
 
 /** One choice in a sheet: radio or checkbox look. */
-export function SheetOption({ label, selected, onClick, multi = false }: { label: string; selected: boolean; onClick: () => void; multi?: boolean }) {
+export function SheetOption({
+  label,
+  hint,
+  selected,
+  onClick,
+  multi = false,
+}: {
+  label: string;
+  /** Optional second line ("A full year"). */
+  hint?: string;
+  selected: boolean;
+  onClick: () => void;
+  multi?: boolean;
+}) {
   return (
     <button
       type="button"
       role={multi ? "checkbox" : "radio"}
       aria-checked={selected}
       onClick={onClick}
-      className="flex w-full items-center justify-between py-3 text-left text-sm text-slate-700 dark:text-slate-200"
+      className={cn(
+        "flex w-full items-center justify-between gap-3 text-left text-sm text-slate-700 dark:text-slate-200",
+        hint ? "-mx-2 my-0.5 w-[calc(100%+1rem)] rounded-xl px-2 py-2.5" : "py-3",
+        hint && selected && "bg-primary-50 dark:bg-primary-500/15",
+      )}
     >
-      {label}
+      {hint ? (
+        <span className="min-w-0">
+          <span className={cn("block font-semibold", selected ? "text-primary-700 dark:text-white" : "text-slate-800 dark:text-slate-100")}>{label}</span>
+          <span className="block text-xs text-slate-500 dark:text-slate-400">{hint}</span>
+        </span>
+      ) : (
+        label
+      )}
       <span
         className={cn(
           "flex h-5 w-5 items-center justify-center border-2",

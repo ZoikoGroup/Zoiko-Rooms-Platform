@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { PublicListing, HostedListing } from "@/lib/types";
 import { formatCurrency, resolveImageUrl, todayIsoDate } from "@/lib/utils";
-import { applyFiltersToParams, filtersFromParams } from "@/lib/find-a-room-filters";
+import { applyFiltersToParams, filtersFromParams, STAY_VALUES } from "@/lib/find-a-room-filters";
 import {
   availabilityDate,
   deriveAccessibility,
@@ -643,10 +643,12 @@ export function RentBrowser() {
                 onChange={(e) => setStayMonths(Number(e.target.value))}
                 className="w-full bg-transparent text-sm sm:text-base font-bold text-slate-900 focus:outline-none dark:text-white"
               >
-                <option value={0}>Flexible</option>
-                <option value={3}>3 months</option>
-                <option value={6}>6 months</option>
-                <option value={12}>12 months</option>
+                {/* A stay typed in the app (e.g. 7 months) still shows here. */}
+                {[...STAY_VALUES, ...((STAY_VALUES as readonly number[]).includes(stayMonths) ? [] : [stayMonths])].map((v) => (
+                  <option key={v} value={v}>
+                    {v === 0 ? "Flexible" : v === 1 ? "1 month" : `${v} months`}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

@@ -8,18 +8,34 @@ import {
   applyFiltersToParams,
   defaultFilters,
   STAY_VALUES,
+  validStayMonths,
   type RoomFilters,
 } from "@/lib/find-a-room-filters";
 import { compareByRent, effectiveMoveIn, roomMatchesSearch, type SearchableRoom } from "@/lib/find-a-room-search";
 
+const STAY_HINTS: Record<number, string> = {
+  0: "Any stay of 30 nights or more",
+  2: "A short stay",
+  3: "About a season",
+  6: "Half a year",
+  9: "An academic year",
+  12: "A full year",
+  18: "A year and a half",
+  24: "Two years or longer",
+};
+
 /** "1+ month" is the website's "Flexible" (no limit beyond the 30-night minimum). */
-export const STAY_OPTIONS: { value: number; label: string }[] = STAY_VALUES.map((v) => ({
+export const STAY_OPTIONS: { value: number; label: string; hint: string }[] = STAY_VALUES.map((v) => ({
   value: v,
   label: v === 0 ? "1+ month" : `${v} months`,
+  hint: STAY_HINTS[v] ?? "",
 }));
 
+/** "1+ month", "6 months", or a typed-in "1 month" / "7 months". */
 export function stayLabel(months: number): string {
-  return STAY_OPTIONS.find((o) => o.value === months)?.label ?? "1+ month";
+  const m = validStayMonths(months);
+  if (!m) return "1+ month";
+  return m === 1 ? "1 month" : `${m} months`;
 }
 
 /** "1 Jun 2025", as the design writes dates. Empty for anything that isn't YYYY-MM-DD. */
@@ -43,7 +59,7 @@ export function homeSearchHref(
     ...defaultFilters(today),
     city: input.place.trim().slice(0, 120),
     moveIn: /^\d{4}-\d{2}-\d{2}$/.test(input.moveIn) ? input.moveIn : today,
-    stayMonths: (STAY_VALUES as readonly number[]).includes(input.stayMonths) ? input.stayMonths : 0,
+    stayMonths: validStayMonths(input.stayMonths),
   };
   const qs = applyFiltersToParams(new URLSearchParams(), filters, today).toString();
   return qs ? `${base}?${qs}` : base;

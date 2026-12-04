@@ -6,7 +6,16 @@ export const FURNISHED_VALUES = ["all", "yes", "part", "no"] as const;
 export const AVAILABILITY_VALUES = ["all", "date", "future"] as const;
 export const SORT_VALUES = ["best", "plow", "phigh", "soon"] as const;
 export const VIEW_VALUES = ["list", "map"] as const;
-export const STAY_VALUES = [0, 3, 6, 12] as const;
+/** Months; 0 = Flexible (any stay of 30 nights or more). */
+export const STAY_VALUES = [0, 2, 3, 6, 9, 12, 18, 24] as const;
+/** The longest stay someone can type in (5 years). */
+export const MAX_STAY_MONTHS = 60;
+
+/** A stay in whole months, 1 to MAX_STAY_MONTHS (the quick choices or one typed in); anything else is 0, Flexible. */
+export function validStayMonths(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_STAY_MONTHS ? n : 0;
+}
 export const BATHROOM_VALUES = ["Private", "Shared"] as const;
 export const AMENITY_VALUES = ["Wi-Fi", "Workspace", "Laundry", "Kitchen"] as const;
 export const ACCESSIBILITY_VALUES = ["Step-free entrance", "Lift access"] as const;
@@ -63,7 +72,6 @@ function validPrice(value: string | null): string {
 
 /** Read the filters out of the address. */
 export function filtersFromParams(params: ParamReader, today: string): RoomFilters {
-  const stay = Number(params.get("stay"));
   const move = params.get("move");
   const type = (params.get("type") ?? "").trim();
   return {
@@ -73,7 +81,7 @@ export function filtersFromParams(params: ParamReader, today: string): RoomFilte
     furnished: pick(params.get("furnished"), FURNISHED_VALUES, "all"),
     availability: pick(params.get("avail"), AVAILABILITY_VALUES, "all"),
     moveIn: move && ISO_DATE.test(move) && !Number.isNaN(Date.parse(move)) ? move : today,
-    stayMonths: (STAY_VALUES as readonly number[]).includes(stay) ? stay : 0,
+    stayMonths: validStayMonths(params.get("stay")),
     sortBy: pick(params.get("sort"), SORT_VALUES, "best"),
     view: pick(params.get("view"), VIEW_VALUES, "list"),
     bathrooms: pickList(params.get("bath"), BATHROOM_VALUES),

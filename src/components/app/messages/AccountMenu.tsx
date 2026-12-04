@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CreditCard, FileText, HelpCircle, Lock, LogOut, Receipt, Settings, ShieldCheck, UserRound } from "lucide-react";
 import { AppCard, AppScreen, Chip, Divided, ListRow, SectionTitle } from "@/components/app/ui";
+import { ThemePicker } from "@/components/ui/ThemePicker";
 import { useUserSession } from "@/components/user/UserSessionContext";
 import { profilePhotoUrl } from "@/lib/user-api";
 import { userLogout } from "@/lib/user-auth";
@@ -89,6 +90,10 @@ export function AccountMenu() {
           </button>
         ))}
       </div>
+
+      <SectionTitle>Appearance</SectionTitle>
+      <ThemePicker />
+      <p className="mt-1.5 px-1 text-xs text-slate-500 dark:text-slate-400">System follows your phone&apos;s light or dark setting.</p>
 
       <SectionTitle>Account</SectionTitle>
       <AppCard className="py-1">

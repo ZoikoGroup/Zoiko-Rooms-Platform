@@ -3,14 +3,16 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CalendarDays, FileText, Headphones, MapPin, Menu, MessageCircle, ShieldCheck } from "lucide-react";
+import { CalendarDays, ChevronDown, Clock, FileText, Headphones, MapPin, Menu, MessageCircle, ShieldCheck } from "lucide-react";
 import { AppButton, AppCard, AppHero, IconButton } from "@/components/app/ui";
 import { useAppShell } from "@/components/app/AppShellContext";
+import { BottomSheet } from "@/components/app/discovery/RoomCard";
+import { StayChooser } from "@/components/app/discovery/StayChooser";
 import { Logo } from "@/components/ui/Logo";
 import { useUserSession } from "@/components/user/UserSessionContext";
-import { homeSearchHref, STAY_OPTIONS } from "@/lib/app/discovery-search";
+import { homeSearchHref, shortDate, stayLabel } from "@/lib/app/discovery-search";
 import { profilePhotoUrl } from "@/lib/user-api";
-import { todayIsoDate } from "@/lib/utils";
+import { cn, todayIsoDate } from "@/lib/utils";
 
 const TRUST = [
   { icon: ShieldCheck, label: "Verified profiles", href: "/account/identity" },
@@ -39,6 +41,7 @@ export function RenterHome() {
   const [place, setPlace] = useState("");
   const [moveIn, setMoveIn] = useState("");
   const [stay, setStay] = useState(0);
+  const [stayOpen, setStayOpen] = useState(false);
 
   return (
     <div className="min-h-full bg-white dark:bg-slate-950">
@@ -93,36 +96,52 @@ export function RenterHome() {
             />
           </label>
           <div className="grid grid-cols-2 gap-3">
-            <label className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-slate-900">
+            <label className="relative rounded-xl border border-slate-200 bg-white px-3 py-1.5 focus-within:border-primary-500 dark:border-white/15 dark:bg-slate-900">
               <span className="block text-[11px] text-slate-500 dark:text-slate-400">Move-in date</span>
-              <span className="flex items-center gap-1.5">
-                <input
-                  type="date"
-                  value={moveIn}
-                  min={today}
-                  onChange={(e) => setMoveIn(e.target.value)}
-                  className="h-7 min-w-0 flex-1 bg-transparent text-sm text-slate-800 outline-none dark:text-white dark:[color-scheme:dark]"
-                />
-                <CalendarDays className="pointer-events-none h-4 w-4 shrink-0 text-slate-400" />
+              <span className="flex h-7 items-center gap-1.5">
+                <CalendarDays className="h-4 w-4 shrink-0 text-slate-400" />
+                <span className={cn("min-w-0 flex-1 truncate text-sm", moveIn ? "text-slate-800 dark:text-white" : "text-slate-400")}>
+                  {shortDate(moveIn) || "Any date"}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
               </span>
+              {/* The phone's own calendar opens on tap; the styled text above shows the choice. */}
+              <input
+                type="date"
+                aria-label="Move-in date"
+                value={moveIn}
+                min={today}
+                onChange={(e) => setMoveIn(e.target.value)}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 dark:[color-scheme:dark]"
+              />
             </label>
-            <label className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 dark:border-white/15 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setStayOpen(true)}
+              aria-haspopup="dialog"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-left focus-visible:border-primary-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900"
+            >
               <span className="block text-[11px] text-slate-500 dark:text-slate-400">Length of stay</span>
-              <select
-                value={stay}
-                onChange={(e) => setStay(Number(e.target.value))}
-                className="h-7 w-full bg-transparent text-sm text-slate-800 outline-none dark:bg-slate-900 dark:text-white"
-              >
-                {STAY_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <span className="flex h-7 items-center gap-1.5">
+                <Clock className="h-4 w-4 shrink-0 text-slate-400" />
+                <span className="min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-white">{stayLabel(stay)}</span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+              </span>
+            </button>
           </div>
           <AppButton type="submit">Search rooms</AppButton>
         </form>
+
+        <BottomSheet open={stayOpen} title="How long will you stay?" onClose={() => setStayOpen(false)}>
+          <p className="mb-1 text-xs text-slate-500 dark:text-slate-400">Every room is for 30 nights or longer. We show rooms that fit your stay first.</p>
+          <StayChooser
+            value={stay}
+            onChange={(m) => {
+              setStay(m);
+              setStayOpen(false);
+            }}
+          />
+        </BottomSheet>
 
         <div className="mt-6 grid grid-cols-4 gap-2">
           {TRUST.map(({ icon: Icon, label, href }) => (

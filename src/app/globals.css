@@ -534,3 +534,15 @@ html[data-appview] main:not(:has(.app-screen)) {
   padding-right: 1rem;
   padding-top: 0.75rem;
 }
+
+/* App bottom sheets slide up from the bottom edge. */
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+.animate-sheet-up {
+  animation: sheet-up 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-up { animation: none; }
+}
