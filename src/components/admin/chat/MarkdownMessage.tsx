@@ -2,6 +2,7 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { stripCitationMarkers } from "@/lib/chat-text";
 
 /** Renders assistant markdown (lists, bold, tables) using the dashboard's
  *  spacing/radius/border language. Sized for chat bubbles. */
@@ -50,7 +51,7 @@ export function MarkdownMessage({ content }: { content: string }) {
         ),
       }}
     >
-      {content}
+      {stripCitationMarkers(content)}
     </ReactMarkdown>
   );
 }

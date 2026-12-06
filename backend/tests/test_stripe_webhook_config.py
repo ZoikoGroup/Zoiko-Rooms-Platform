@@ -44,6 +44,11 @@ PRODUCTION_BASE_ENV = {
     "STRIPE_RENTAL_PAYMENT_WEBHOOK_SECRET": "whsec_rental",
     "STRIPE_CONNECT_REFRESH_URL": "https://app.zoikorooms.com/account/host/payments",
     "STRIPE_CONNECT_RETURN_URL": "https://app.zoikorooms.com/account/host/payments",
+    # Production refuses to boot without real email delivery.
+    "EMAIL_PROVIDER": "smtp",
+    "SMTP_HOST": "smtp.example.test",
+    "SMTP_USERNAME": "mailer@example.test",
+    "SMTP_PASSWORD": "test-smtp-password",
 }
 
 

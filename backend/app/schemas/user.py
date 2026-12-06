@@ -6,6 +6,8 @@ from app.schemas.common import CamelModel
 class UserLoginRequest(CamelModel):
     email: str
     password: str
+    # "Remember me for 30 days" -- off unless the sign-in page asks for it.
+    remember: bool = False
 
 
 class UserRegisterRequest(CamelModel):

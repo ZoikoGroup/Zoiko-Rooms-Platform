@@ -195,7 +195,7 @@ export function SettingsTabs() {
             </p>
 
             <div className="flex items-center gap-4 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-100 dark:bg-slate-800 dark:ring-white/10">
-              <Logo src={logoInput || undefined} />
+              <Logo adminBranding src={logoInput || undefined} />
             </div>
 
             <form onSubmit={handleSaveLogo} className="space-y-3">

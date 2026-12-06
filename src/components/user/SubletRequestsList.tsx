@@ -819,10 +819,12 @@ export function SubletRequestsList() {
         @media (max-width: 767px) {
           .filter-toggle {
             display: inline-flex !important;
+            flex-shrink: 0;
           }
         }
         .search-box {
           flex-grow: 1;
+          min-width: 0;
           display: flex;
           align-items: center;
           gap: 8px;

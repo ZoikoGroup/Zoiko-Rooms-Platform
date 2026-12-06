@@ -1,5 +1,7 @@
 "use client";
 
+import { AppAuthFrame } from "@/components/app/entry/AppAuthFrame";
+import { useAppView } from "@/lib/app-view";
 import { use, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -53,19 +55,9 @@ export default function ResetPasswordPage({
     }
   }
 
-  return (
-    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-primary-900 px-4 py-12 sm:px-8">
-      <div className="bg-noise pointer-events-none absolute inset-0 opacity-30" />
-      <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
-        <ThemeToggle className="text-primary-200 hover:bg-white/10 hover:text-white" />
-      </div>
-
-      <div className="relative w-full max-w-md">
-        <div className="mb-8 flex flex-col items-center gap-4 animate-fade-up">
-          <Logo variant="light" href="/account/login" />
-        </div>
-
-        <div className="animate-scale-in stagger-1 rounded-3xl bg-white p-8 shadow-2xl shadow-black/30 ring-1 ring-white/10 sm:p-10 dark:bg-slate-900">
+  const { appView } = useAppView();
+  const card = (
+    <>
           {done ? (
             <div className="text-center">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 dark:bg-emerald-500/10">
@@ -158,6 +150,27 @@ export default function ResetPasswordPage({
               </form>
             </>
           )}
+    </>
+  );
+  if (appView) {
+    // Phone / Android app: the client's app style around the same form.
+    return <AppAuthFrame active="none">{card}</AppAuthFrame>;
+  }
+
+  return (
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-primary-900 px-4 py-12 sm:px-8">
+      <div className="bg-noise pointer-events-none absolute inset-0 opacity-30" />
+      <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
+        <ThemeToggle className="text-primary-200 hover:bg-white/10 hover:text-white" />
+      </div>
+
+      <div className="relative w-full max-w-md">
+        <div className="mb-8 flex flex-col items-center gap-4 animate-fade-up">
+          <Logo variant="light" href="/account/login" />
+        </div>
+
+        <div className="animate-scale-in stagger-1 rounded-3xl bg-white p-8 shadow-2xl shadow-black/30 ring-1 ring-white/10 sm:p-10 dark:bg-slate-900">
+          {card}
         </div>
       </div>
     </main>

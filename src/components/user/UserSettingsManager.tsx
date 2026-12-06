@@ -34,6 +34,7 @@ import {
 } from "@/lib/notifications";
 import {
   closeAccount,
+  deleteAccount,
   dataExportUrl,
   errorMessage,
   getAccountClosureCheck,
@@ -153,7 +154,7 @@ export function UserSettingsManager({
   const [savingPrefs, setSavingPrefs] = useState(false);
 
   // Modals
-  const [modal, setModal] = useState<null | "email" | "password" | "close">(null);
+  const [modal, setModal] = useState<null | "email" | "password" | "close" | "delete">(null);
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -168,6 +169,7 @@ export function UserSettingsManager({
   const [showClosePassword, setShowClosePassword] = useState(false);
   const [closePassword, setClosePassword] = useState("");
   const [closeReason, setCloseReason] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState("");
 
   useEffect(() => {
     if (user) {
@@ -212,6 +214,7 @@ export function UserSettingsManager({
     setConfirmPassword("");
     setClosePassword("");
     setCloseReason("");
+    setDeleteConfirm("");
     setModal(m);
   }
 
@@ -352,9 +355,22 @@ export function UserSettingsManager({
     setModalError("");
     try {
       await closeAccount(closePassword, closeReason.trim());
-      router.replace("/login");
+      router.replace("/account/login");
     } catch (err) {
       setModalError(errorMessage(err, "Could not close your account"));
+      setBusy(false);
+    }
+  }
+
+  async function submitDelete(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setModalError("");
+    try {
+      await deleteAccount(closePassword, closeReason.trim());
+      router.replace("/account/login");
+    } catch (err) {
+      setModalError(errorMessage(err, "Could not delete your account"));
       setBusy(false);
     }
   }
@@ -758,6 +774,30 @@ export function UserSettingsManager({
                   </button>
                 </div>
               </section>
+              <section className={cn(cardCls, "border-rose-200 dark:border-rose-900")}>
+                <div className="flex items-center gap-2 text-rose-800 dark:text-rose-300">
+                  <AlertTriangle className="h-4 w-4" />
+                  <h2 className="font-heading text-base font-bold">Delete account and data</h2>
+                </div>
+                <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                  Permanently erases your name, contact details, identity documents, photo, saved rooms, alerts and
+                  notifications. Agreements, rent and dispute records are kept for as long as the law requires, without
+                  your name, email or phone. This can&apos;t be undone.
+                </p>
+                {closure && !closure.canClose && (
+                  <p className="text-xs text-neutral-600 dark:text-neutral-300">Resolve the items listed above first.</p>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!closure?.canClose}
+                    onClick={() => openModal("delete")}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete account
+                  </button>
+                </div>
+              </section>
             </>
           )}
         </div>
@@ -911,6 +951,40 @@ export function UserSettingsManager({
               <button type="button" onClick={() => setModal(null)} className={secondaryBtn}>Cancel</button>
               <button type="submit" disabled={busy} className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
                 Close account
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {modal === "delete" && (
+        <Modal open onClose={() => setModal(null)} title="Delete your account and data">
+          <form onSubmit={submitDelete} className="space-y-4 text-xs">
+            <p className="text-neutral-600 dark:text-neutral-300">
+              Your personal data is erased for good and you won&apos;t be able to sign in again. Records we must keep by
+              law stay on file without your name, email or phone.
+            </p>
+            <label className="block font-bold">
+              Why are you leaving? (optional)
+              <input value={closeReason} maxLength={500} onChange={(e) => setCloseReason(e.target.value)} className={inputCls} />
+            </label>
+            <label className="block font-bold">
+              Password
+              <input type="password" required value={closePassword} onChange={(e) => setClosePassword(e.target.value)} autoComplete="current-password" className={inputCls} />
+            </label>
+            <label className="block font-bold">
+              Type DELETE to confirm
+              <input required value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} autoComplete="off" className={inputCls} />
+            </label>
+            {modalError && <p className="font-semibold text-rose-600">{modalError}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setModal(null)} className={secondaryBtn}>Cancel</button>
+              <button
+                type="submit"
+                disabled={busy || deleteConfirm.trim().toUpperCase() !== "DELETE"}
+                className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                Delete for good
               </button>
             </div>
           </form>

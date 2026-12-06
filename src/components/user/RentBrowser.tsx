@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { PublicListing, HostedListing } from "@/lib/types";
 import { formatCurrency, formatPlaceName, resolveImageUrl, todayIsoDate } from "@/lib/utils";
-import { applyFiltersToParams, filtersFromParams } from "@/lib/find-a-room-filters";
+import { applyFiltersToParams, filtersFromParams, STAY_VALUES } from "@/lib/find-a-room-filters";
 import {
   availabilityDate,
   deriveAccessibility,
@@ -96,7 +96,7 @@ const DEFAULT_ROOM_PHOTOS = [
   "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=700&q=80",
 ];
 
-function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
+export function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
   const resolvedPhotos =
     item.images && item.images.length > 0
       ? (item.images.map(resolveImageUrl).filter(Boolean) as string[])
@@ -169,6 +169,10 @@ export function RentBrowser() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  // Signing in from the public room pages comes back to the same search in the account area.
+  const loginHref = `/account/login?next=${encodeURIComponent(
+    `/account/rent${searchParams.toString() ? `?${searchParams.toString()}` : ""}`,
+  )}`;
   // The filters live in the page address, so a refresh, the back button or a shared link keeps the search.
   const [initial] = useState(() => filtersFromParams(searchParams, todayIsoDate()));
 
@@ -545,7 +549,7 @@ export function RentBrowser() {
   const handleOpenApply = (room: FindARoomItem, e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!user) {
-      router.push("/account/login");
+      router.push(loginHref);
       return;
     }
     if (!identityVerified) return;
@@ -669,10 +673,12 @@ export function RentBrowser() {
                 onChange={(e) => setStayMonths(Number(e.target.value))}
                 className="w-full bg-transparent text-sm sm:text-base font-bold text-slate-900 focus:outline-none dark:text-white"
               >
-                <option value={0}>Flexible</option>
-                <option value={3}>3 months</option>
-                <option value={6}>6 months</option>
-                <option value={12}>12 months</option>
+                {/* A stay typed in the app (e.g. 7 months) still shows here. */}
+                {[...STAY_VALUES, ...((STAY_VALUES as readonly number[]).includes(stayMonths) ? [] : [stayMonths])].map((v) => (
+                  <option key={v} value={v}>
+                    {v === 0 ? "Flexible" : v === 1 ? "1 month" : `${v} months`}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -1516,7 +1522,7 @@ export function RentBrowser() {
                   </button>
                 ) : sessionLoading ? null : (
                   <Link
-                    href={user ? "/account/identity" : "/account/login"}
+                    href={user ? "/account/identity" : loginHref}
                     className="flex items-center gap-2 rounded-xl border border-[#D80B0B] px-4 py-2.5 text-xs font-bold text-[#D80B0B] hover:bg-red-50 dark:hover:bg-red-950/30"
                   >
                     <ShieldCheck className="h-4 w-4" />

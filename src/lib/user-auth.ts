@@ -1,3 +1,4 @@
+import { unregisterPushToken } from "@/lib/app/push";
 import { clearDisplayPreferences } from "@/lib/display-preferences";
 import { apiClientFetch } from "@/lib/api-client";
 import { broadcastSessionChange } from "@/lib/session-guard";
@@ -39,10 +40,11 @@ export function googleErrorMessage(code: string | null): string {
   return GOOGLE_ERRORS[code] ?? "We could not sign you in with Google. Please try again or use your email and password.";
 }
 
-export async function userLogin(email: string, password: string): Promise<UserProfile> {
+/** `remember` keeps the person signed in for 30 days instead of 24 hours. */
+export async function userLogin(email: string, password: string, remember = false): Promise<UserProfile> {
   const profile = await apiClientFetch<UserProfile>("/api/users/login", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, remember }),
   });
   // The zoiko_user_token cookie is shared by every tab in this browser, not
   // just this one -- tell any other open tab a different account just took it
@@ -64,6 +66,8 @@ export function userRegister(
 }
 
 export async function userLogout(): Promise<void> {
+  // Android app: stop this phone's push alerts for the account that is signing out.
+  await unregisterPushToken();
   await apiClientFetch("/api/users/logout", { method: "POST" });
   clearDisplayPreferences();
   broadcastSessionChange("user", null);

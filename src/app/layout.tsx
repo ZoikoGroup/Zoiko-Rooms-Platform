@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Inter } from "next/font/google";
 import "./globals.css";
+import { APP_VIEW_INLINE_SCRIPT } from "@/lib/app-view-script";
 import { THEME_INLINE_SCRIPT } from "@/lib/theme";
 
 const heading = Plus_Jakarta_Sans({
@@ -37,6 +38,8 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{ __html: THEME_INLINE_SCRIPT }}
         />
+        {/* App view (Android app / phone), decided before the first paint: see lib/app-view.ts. */}
+        <script dangerouslySetInnerHTML={{ __html: APP_VIEW_INLINE_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col font-sans bg-white text-slate-800 dark:bg-slate-950 dark:text-slate-200">
         {children}
