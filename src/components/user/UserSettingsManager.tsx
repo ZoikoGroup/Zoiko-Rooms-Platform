@@ -8,6 +8,7 @@ import {
   Bell,
   Camera,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
   Download,
   Eye,
@@ -444,9 +445,9 @@ export function UserSettingsManager({
           type="button"
           onClick={leaveSettings}
           aria-label="Back"
-          className="-ml-2 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-900 hover:bg-neutral-100 dark:text-white dark:hover:bg-white/10"
+          className="-ml-2 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-primary-700 hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ChevronLeft className="h-6 w-6" />
         </button>
         <div className="min-w-0">
           <h1 className="font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">Settings</h1>
