@@ -180,6 +180,16 @@ export function UserSettingsManager({
     window.scrollTo({ top: 0 });
   }
 
+  // The header's Back arrow: on a phone with a section open from the list, back to the
+  // list; otherwise leave Settings for the page before (the Account menu when opened directly).
+  function leaveSettings() {
+    const phone = !window.matchMedia("(min-width: 1024px)").matches;
+    if (startWithList && sectionOpen && phone) return backToList();
+    const before = startWithList && window.location.hash ? 2 : 1;
+    if (window.history.length > before) window.history.go(-before);
+    else router.push("/account/menu");
+  }
+
   function backToList() {
     if (window.location.hash) window.history.back();
     else setSectionOpen(false);
@@ -429,9 +439,19 @@ export function UserSettingsManager({
     <div className="space-y-6 pb-16">
       <Toast toast={toast} />
 
-      <header>
-        <h1 className="font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">Settings</h1>
-        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">Your profile, sign-in, notifications and account.</p>
+      <header className="flex items-start gap-2">
+        <button
+          type="button"
+          onClick={leaveSettings}
+          aria-label="Back"
+          className="-ml-2 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-900 hover:bg-neutral-100 dark:text-white dark:hover:bg-white/10"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+        <div className="min-w-0">
+          <h1 className="font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">Settings</h1>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">Your profile, sign-in, notifications and account.</p>
+        </div>
       </header>
 
       {loadError && (

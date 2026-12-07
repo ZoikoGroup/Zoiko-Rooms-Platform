@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { MessageSquare } from "lucide-react";
-import { AppEmpty, AppError, AppLoading, AppScreen, PillTabs } from "@/components/app/ui";
+import { MessageSquare, Search, SearchX, X } from "lucide-react";
+import { AppEmpty, AppError, AppLoading, AppScreen, IconButton, PillTabs } from "@/components/app/ui";
 import { useAppShell } from "@/components/app/AppShellContext";
 import { listHostConversations, listRenterConversations, listSupportTickets } from "@/lib/user-api";
 import { buildInbox, filterInbox, initials, relativeTime, type InboxFilter, type InboxItem } from "@/lib/app/comms-api";
@@ -30,6 +30,9 @@ export function MessagesInbox() {
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [error, setError] = useState(false);
   const [filter, setFilter] = useState<InboxFilter>("all");
+  // Design screen 18: the search button opens a box that narrows the list by name or message.
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(() => {
     setError(false);
@@ -50,11 +53,43 @@ export function MessagesInbox() {
     load();
   }, [load]);
 
-  const shown = useMemo(() => (items ? filterInbox(items, filter) : []), [items, filter]);
-  const showSupportRow = filter === "all" || filter === "support";
+  const q = query.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const list = items ? filterInbox(items, filter) : [];
+    return q ? list.filter((i) => `${i.name} ${i.subtitle}`.toLowerCase().includes(q)) : list;
+  }, [items, filter, q]);
+  const showSupportRow = (filter === "all" || filter === "support") && (!q || "zoiko rooms support".includes(q));
+
+  function closeSearch() {
+    setSearching(false);
+    setQuery("");
+  }
 
   return (
-    <AppScreen title="Messages" back>
+    <AppScreen
+      title="Messages"
+      back
+      action={
+        <IconButton label={searching ? "Close search" : "Search messages"} onClick={() => (searching ? closeSearch() : setSearching(true))}>
+          {searching ? <X /> : <Search />}
+        </IconButton>
+      }
+    >
+      {searching && (
+        <label className="mb-3 flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-white/10 dark:bg-white/5">
+          <Search className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+          <input
+            autoFocus
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && closeSearch()}
+            placeholder="Search by name or message"
+            aria-label="Search messages"
+            className="min-w-0 flex-1 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 dark:text-white"
+          />
+        </label>
+      )}
       <PillTabs tabs={FILTERS} value={filter} onChange={setFilter} />
       <div className="mt-3">
         {showSupportRow && (
@@ -72,6 +107,8 @@ export function MessagesInbox() {
           <AppLoading label="Loading messages…" />
         ) : error ? (
           <AppError message="We couldn't load your messages." onRetry={load} />
+        ) : shown.length === 0 && q ? (
+          showSupportRow ? null : <AppEmpty icon={<SearchX />} title="No matches" text={`Nothing in your messages matches "${query.trim()}".`} />
         ) : shown.length === 0 ? (
           <AppEmpty icon={<MessageSquare />} title="No messages yet" text={EMPTY_TEXT[filter]} />
         ) : (
