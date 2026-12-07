@@ -61,7 +61,7 @@ export function ListARoomScreen() {
   return (
     <AppScreen
       title="List a room"
-      subtitle="Seven short steps. You can save a draft and come back."
+      subtitle="Seven steps. Add the property, room and price now, then finish the rest from your listing. You can save a draft and come back."
       back="/account/host/listings"
       footer={
         <AppButton tone="accent" onClick={() => setOpen(true)} disabled={loading}>
