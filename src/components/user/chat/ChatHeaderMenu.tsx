@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Mail, SquarePen } from "lucide-react";
+import { ThemePicker } from "@/components/ui/ThemePicker";
 
 interface ChatHeaderMenuProps {
   open: boolean;
@@ -50,7 +51,7 @@ export function ChatHeaderMenu({ open, onClose, onNewChat, onContact, triggerRef
       ref={menuRef}
       role="menu"
       aria-label={t("More options")}
-      className="absolute right-3 top-full z-50 mt-1 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg dark:border-white/10 dark:bg-slate-900"
+      className="absolute right-3 top-full z-50 mt-1 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg dark:border-white/10 dark:bg-slate-900"
     >
       {items.map(({ label, icon: Icon, action }) => (
         <button
@@ -67,6 +68,10 @@ export function ChatHeaderMenu({ open, onClose, onNewChat, onContact, triggerRef
           {t(label)}
         </button>
       ))}
+      <div className="border-t border-slate-100 px-3 pb-3 pt-2 dark:border-white/10">
+        <p className="mb-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">{t("Theme")}</p>
+        <ThemePicker compact t={t} />
+      </div>
     </div>
   );
 }

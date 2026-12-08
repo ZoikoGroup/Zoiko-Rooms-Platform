@@ -216,6 +216,8 @@
 
 "use client";
 
+import { AppAuthFrame } from "@/components/app/entry/AppAuthFrame";
+import { useAppView } from "@/lib/app-view";
 import {
   useEffect,
   useState,
@@ -230,7 +232,8 @@ import { Eye, EyeOff } from "lucide-react";
 import { IBM_Plex_Sans, Manrope, Poppins } from "next/font/google";
 import { applyUserPreferences } from "@/lib/display-preferences";
 import { getUserPreferences } from "@/lib/user-api";
-import { googleErrorMessage, googleSignInUrl, userLogin } from "@/lib/user-auth";
+import { getCurrentUser, googleErrorMessage, googleSignInUrl, userLogin } from "@/lib/user-auth";
+import { APP_VIEW_MAX_WIDTH, hasSeenWelcome, isAndroidAppUserAgent } from "@/lib/app-view";
 import { ApiError } from "@/lib/api-client";
 import { safeNextPath } from "@/lib/safe-next";
 
@@ -487,6 +490,29 @@ function LoginForm() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // Already signed in (for example "Sign in to apply" on a shared room link, or the
+  // Android app reopening this page): go straight on instead of asking again.
+  useEffect(() => {
+    let cancelled = false;
+    getCurrentUser().then((me) => {
+      if (cancelled) return;
+      const next = new URLSearchParams(window.location.search).get("next");
+      if (me) {
+        router.replace(safeNextPath(next));
+        return;
+      }
+      // First run in the app or on a phone, with no page waiting for sign-in: show the
+      // Welcome / Onboarding / Role screens first (the server's guard sends a signed-out
+      // /account straight here, so this is where that first visit lands).
+      if (!next && !hasSeenWelcome() && (isAndroidAppUserAgent(navigator.userAgent) || window.matchMedia(`(max-width: ${APP_VIEW_MAX_WIDTH}px)`).matches)) {
+        router.replace("/account/welcome");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.trim() || !password.trim()) {
@@ -497,8 +523,7 @@ function LoginForm() {
     setNotice("");
     setSubmitting(true);
     try {
-      // NOTE: `remember` is UI only until userLogin supports it.
-      await userLogin(email.trim(), password);
+      await userLogin(email.trim(), password, remember);
       const next = new URLSearchParams(window.location.search).get("next");
       let destination = safeNextPath(next);
       if (!next) {
@@ -528,7 +553,7 @@ function LoginForm() {
     if (name !== "Google") return;
     setError("");
     setNotice("");
-    window.location.href = googleSignInUrl(new URLSearchParams(window.location.search).get("next"));
+    window.location.assign(googleSignInUrl(new URLSearchParams(window.location.search).get("next")));
   }
 
   // A failed Google sign-in comes back here as ?error=<code>.
@@ -703,6 +728,15 @@ function AuthCard({ children }: { children: ReactNode }) {
 }
 
 export default function LoginPage() {
+  const { appView } = useAppView();
+  if (appView) {
+    // Phone / Android app: the client's app style around the same form.
+    return (
+      <AppAuthFrame active="login" className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} font-[family-name:var(--font-ibm-plex-sans)]`}>
+        <LoginForm />
+      </AppAuthFrame>
+    );
+  }
   return (
     <main
       className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} grid min-h-screen grid-cols-1 bg-[#f3f6f9] font-[family-name:var(--font-ibm-plex-sans)] xl:min-h-[900px] xl:grid-cols-[52.01%_minmax(0,1fr)]`}

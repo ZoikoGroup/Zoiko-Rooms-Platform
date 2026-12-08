@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { PublicListing, HostedListing } from "@/lib/types";
 import { formatCurrency, formatPlaceName, resolveImageUrl, todayIsoDate } from "@/lib/utils";
-import { applyFiltersToParams, filtersFromParams } from "@/lib/find-a-room-filters";
+import { applyFiltersToParams, filtersFromParams, STAY_VALUES } from "@/lib/find-a-room-filters";
 import {
   availabilityDate,
   deriveAccessibility,
@@ -96,7 +96,7 @@ const DEFAULT_ROOM_PHOTOS = [
   "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=700&q=80",
 ];
 
-function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
+export function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
   const resolvedPhotos =
     item.images && item.images.length > 0
       ? (item.images.map(resolveImageUrl).filter(Boolean) as string[])
@@ -169,6 +169,10 @@ export function RentBrowser() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  // Signing in from the public room pages comes back to the same search in the account area.
+  const loginHref = `/account/login?next=${encodeURIComponent(
+    `/account/rent${searchParams.toString() ? `?${searchParams.toString()}` : ""}`,
+  )}`;
   // The filters live in the page address, so a refresh, the back button or a shared link keeps the search.
   const [initial] = useState(() => filtersFromParams(searchParams, todayIsoDate()));
 
@@ -545,7 +549,7 @@ export function RentBrowser() {
   const handleOpenApply = (room: FindARoomItem, e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!user) {
-      router.push("/account/login");
+      router.push(loginHref);
       return;
     }
     if (!identityVerified) return;
@@ -605,8 +609,8 @@ export function RentBrowser() {
   return (
     <div className="space-y-6">
       {/* 1. Hero Search Section */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <h1 className="font-heading text-3xl sm:text-4xl font-extrabold text-[#0E2F73] dark:text-white tracking-tight">
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-8 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <h1 className="font-heading text-2xl sm:text-4xl font-extrabold text-[#0E2F73] dark:text-white tracking-tight">
           Find a Room
         </h1>
         <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl">
@@ -616,10 +620,10 @@ export function RentBrowser() {
         {/* Unified Search Bar */}
         <form
           onSubmit={handleSearchSubmit}
-          className="mt-6 grid grid-cols-1 md:grid-cols-[2fr_1fr_1fr_auto] rounded-2xl border border-slate-300 bg-white shadow-[0px_12px_30px_0px_rgba(14,47,115,0.08)] overflow-hidden dark:border-slate-700 dark:bg-slate-800/90"
+          className="mt-4 sm:mt-6 grid grid-cols-2 md:grid-cols-[2fr_1fr_1fr_auto] rounded-2xl border border-slate-300 bg-white shadow-[0px_12px_30px_0px_rgba(14,47,115,0.08)] overflow-hidden dark:border-slate-700 dark:bg-slate-800/90"
         >
           {/* Location field */}
-          <div className="flex flex-col justify-center px-4 py-3 sm:px-5">
+          <div className="col-span-2 md:col-span-1 flex flex-col justify-center px-3 py-2.5 sm:px-5 sm:py-3">
             <label className="text-[11px] font-extrabold uppercase tracking-wide text-[#0E2F73] dark:text-blue-300">
               Location
             </label>
@@ -635,8 +639,8 @@ export function RentBrowser() {
             </div>
           </div>
 
-          {/* Move-in Date field */}
-          <div className="border-t md:border-t-0 md:border-l border-slate-200 px-4 py-3 sm:px-5 flex flex-col justify-center dark:border-slate-700">
+          {/* Move-in Date field (beside Stay on phones) */}
+          <div className="min-w-0 border-t md:border-t-0 md:border-l border-slate-200 px-3 py-2.5 sm:px-5 sm:py-3 flex flex-col justify-center dark:border-slate-700">
             <label className="text-[11px] font-extrabold uppercase tracking-wide text-[#0E2F73] dark:text-blue-300">
               Move-in
             </label>
@@ -658,7 +662,7 @@ export function RentBrowser() {
           </div>
 
           {/* Stay Duration field */}
-          <div className="border-t md:border-t-0 md:border-l border-slate-200 px-4 py-3 sm:px-5 flex flex-col justify-center dark:border-slate-700">
+          <div className="min-w-0 border-t border-l md:border-t-0 border-slate-200 px-3 py-2.5 sm:px-5 sm:py-3 flex flex-col justify-center dark:border-slate-700">
             <label className="text-[11px] font-extrabold uppercase tracking-wide text-[#0E2F73] dark:text-blue-300">
               Stay
             </label>
@@ -669,19 +673,21 @@ export function RentBrowser() {
                 onChange={(e) => setStayMonths(Number(e.target.value))}
                 className="w-full bg-transparent text-sm sm:text-base font-bold text-slate-900 focus:outline-none dark:text-white"
               >
-                <option value={0}>Flexible</option>
-                <option value={3}>3 months</option>
-                <option value={6}>6 months</option>
-                <option value={12}>12 months</option>
+                {/* A stay typed in the app (e.g. 7 months) still shows here. */}
+                {[...STAY_VALUES, ...((STAY_VALUES as readonly number[]).includes(stayMonths) ? [] : [stayMonths])].map((v) => (
+                  <option key={v} value={v}>
+                    {v === 0 ? "Flexible" : v === 1 ? "1 month" : `${v} months`}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
           {/* Search Button */}
-          <div className="border-t md:border-t-0 p-2 flex items-center justify-center">
+          <div className="col-span-2 md:col-span-1 border-t md:border-t-0 p-2 flex items-center justify-center">
             <button
               type="submit"
-              className="flex w-full md:w-auto items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-6 py-3.5 text-sm sm:text-base font-bold text-white shadow-xs transition-colors hover:bg-[#0B2560]"
+              className="flex w-full md:w-auto items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-6 py-3 sm:py-3.5 text-sm sm:text-base font-bold text-white shadow-xs transition-colors hover:bg-[#0B2560]"
             >
               <Search className="h-4 w-4" />
               <span>Search</span>
@@ -714,7 +720,7 @@ export function RentBrowser() {
         )}
 
         {/* Trust Badges Strip */}
-        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-200 pt-4 text-xs font-bold text-[#0E2F73] dark:border-slate-800 dark:text-blue-300">
+        <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-200 pt-3 text-[11px] font-bold sm:mt-5 sm:flex sm:flex-wrap sm:items-center sm:gap-x-6 sm:pt-4 sm:text-xs text-[#0E2F73] dark:border-slate-800 dark:text-blue-300">
           <div className="flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 text-[#0E2F73] dark:text-blue-400" />
             <span>Verified properties</span>
@@ -819,7 +825,7 @@ export function RentBrowser() {
 
         {/* Filter Pills / Dropdowns Row */}
         <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-x-2.5 gap-y-2.5 sm:gap-3 items-end">
             {/* Price Filter */}
             <RoundedFilterDropdown
               label="Price (per month)"
@@ -1516,7 +1522,7 @@ export function RentBrowser() {
                   </button>
                 ) : sessionLoading ? null : (
                   <Link
-                    href={user ? "/account/identity" : "/account/login"}
+                    href={user ? "/account/identity" : loginHref}
                     className="flex items-center gap-2 rounded-xl border border-[#D80B0B] px-4 py-2.5 text-xs font-bold text-[#D80B0B] hover:bg-red-50 dark:hover:bg-red-950/30"
                   >
                     <ShieldCheck className="h-4 w-4" />

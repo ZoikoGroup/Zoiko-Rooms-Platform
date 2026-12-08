@@ -1,5 +1,7 @@
 "use client";
 
+import { AppAuthFrame } from "@/components/app/entry/AppAuthFrame";
+import { useAppView } from "@/lib/app-view";
 import {
   useEffect,
   useState,
@@ -393,6 +395,15 @@ function AuthCard({ children }: { children: ReactNode }) {
 }
 
 export default function UserRegisterPage() {
+  const { appView } = useAppView();
+  if (appView) {
+    // Phone / Android app: the client's app style around the same form.
+    return (
+      <AppAuthFrame active="register" className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} font-[family-name:var(--font-ibm-plex-sans)]`}>
+        <RegisterForm />
+      </AppAuthFrame>
+    );
+  }
   return (
     <main
       className={`${ibmPlexSans.variable} ${manrope.variable} ${poppins.variable} grid min-h-screen grid-cols-1 bg-[#f3f6f9] font-[family-name:var(--font-ibm-plex-sans)] xl:min-h-[900px] xl:grid-cols-[52.01%_minmax(0,1fr)]`}

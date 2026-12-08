@@ -143,6 +143,8 @@ class TestProductionBootGuard:
         base = dict(
             environment="production", jwt_secret="a" * 48, seed_admin_password="a-secure-password-123",
             cookie_secure=True, field_encryption_key=Fernet.generate_key().decode(), database_url="sqlite://",
+            email_provider="smtp", smtp_host="smtp.example.test", smtp_username="mailer@example.test",
+            smtp_password="test-smtp-password",
         )
         base.update(overrides)
         return Settings(**base)
