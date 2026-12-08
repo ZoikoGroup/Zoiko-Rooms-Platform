@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, CalendarDays, ChevronDown, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronDown, LocateFixed, MapPin, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import { AppButton, AppEmpty, AppError, AppLoading, BackButton } from "@/components/app/ui";
 import { BottomSheet, RoomCard, SheetOption } from "@/components/app/discovery/RoomCard";
 import { MoveInField } from "@/components/app/discovery/MoveInField";
 import { StayChooser } from "@/components/app/discovery/StayChooser";
 import { useSavedRooms } from "@/components/app/discovery/useSavedRooms";
+import { useNearMe } from "@/components/app/discovery/useNearMe";
+import { distanceLabel, splitNearMe } from "@/lib/app/near-me";
 import {
   ACCESSIBILITY_VALUES,
   AMENITY_VALUES,
@@ -51,6 +53,7 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
   const [queryInput, setQueryInput] = useState(filters.city);
   const [draft, setDraft] = useState<RoomFilters>(filters);
   const { saved, toggle, error: saveError } = useSavedRooms();
+  const nearMe = useNearMe({ lookUpTown: variant === "account" });
 
   const load = useCallback(async () => {
     setError("");
@@ -90,6 +93,14 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
     [data, filters, priceCurrency, today],
   );
 
+  // Location allowed: rooms near the person first (nearest first), then all the others.
+  // Only for the default "Best match" order without a typed place; a chosen sort or
+  // place always wins.
+  const nearSplit = useMemo(() => {
+    if (!nearMe.coords || filters.sortBy !== "best" || filters.city.trim()) return null;
+    return splitNearMe(results, nearMe.coords, nearMe.place);
+  }, [results, nearMe.coords, nearMe.place, filters.sortBy, filters.city]);
+
   // One choice per room type, whatever its capitals ("Private Room" and "Private room" are one).
   const roomTypes = useMemo(() => {
     const byKey = new Map<string, string>();
@@ -108,6 +119,15 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
     update(draft);
     setSheet(null);
   };
+
+  const noteFor = (r: (typeof results)[number]) =>
+    data?.appliedIds.has(r.listingId)
+      ? "Applied"
+      : r.roomState === "offer"
+        ? "Under offer"
+        : r.applicationsState === "closed"
+          ? "Applications closed"
+          : undefined;
 
   const filterCount = activeFilterCount(filters);
   const dateText = `${filters.moveIn === today ? "Now" : shortDate(filters.moveIn)}`;
@@ -180,9 +200,22 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
           <AppLoading label="Finding verified rooms…" />
         ) : (
           <>
-            <p className="mb-3 text-xs font-medium text-slate-500 dark:text-slate-400" aria-live="polite">
-              {results.length} verified {results.length === 1 ? "room" : "rooms"}
-            </p>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400" aria-live="polite">
+                {results.length} verified {results.length === 1 ? "room" : "rooms"}
+              </p>
+              {!nearMe.coords && (nearMe.state === "idle" || nearMe.state === "locating") && !filters.city.trim() && (
+                <button
+                  type="button"
+                  onClick={nearMe.locate}
+                  disabled={nearMe.state === "locating"}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 disabled:opacity-60 dark:text-primary-200"
+                >
+                  <LocateFixed className="h-3.5 w-3.5" />
+                  {nearMe.state === "locating" ? "Finding you…" : "Show rooms near me"}
+                </button>
+              )}
+            </div>
             {saveError && <p className="mb-3 text-xs text-accent-600">{saveError}</p>}
             {results.length === 0 ? (
               <AppEmpty
@@ -197,7 +230,14 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
               />
             ) : (
               <div className="space-y-3">
-                {results.map((r) => (
+                {nearSplit && (
+                  <SectionTitle icon={<MapPin className="h-4 w-4" />}>
+                    {nearSplit.near.length > 0
+                      ? `Near you${nearMe.place ? ` in ${nearMe.place.locality}` : ""} · ${nearSplit.near.length} ${nearSplit.near.length === 1 ? "room" : "rooms"}`
+                      : "No verified rooms near you yet"}
+                  </SectionTitle>
+                )}
+                {(nearSplit ? nearSplit.near : []).map((r) => (
                   <RoomCard
                     key={r.id}
                     href={`${detailBase}/${encodeURIComponent(r.listingId)}`}
@@ -206,15 +246,23 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
                     rent={r.monthlyRent}
                     currency={r.currency}
                     minStayMonths={r.minStayMonths}
-                    note={
-                      data.appliedIds.has(r.listingId)
-                        ? "Applied"
-                        : r.roomState === "offer"
-                          ? "Under offer"
-                          : r.applicationsState === "closed"
-                            ? "Applications closed"
-                            : undefined
-                    }
+                    distance={distanceLabel(r.distanceKm, r.city || nearMe.place?.locality)}
+                    note={noteFor(r)}
+                    saved={!!saved?.has(r.listingId)}
+                    onToggleSave={saved === undefined ? undefined : () => toggle(r.listingId)}
+                  />
+                ))}
+                {nearSplit && nearSplit.rest.length > 0 && <SectionTitle>{nearSplit.near.length > 0 ? "More verified rooms" : "Other verified rooms"}</SectionTitle>}
+                {(nearSplit ? nearSplit.rest : results).map((r) => (
+                  <RoomCard
+                    key={r.id}
+                    href={`${detailBase}/${encodeURIComponent(r.listingId)}`}
+                    title={r.title}
+                    photo={r.photos[0]}
+                    rent={r.monthlyRent}
+                    currency={r.currency}
+                    minStayMonths={r.minStayMonths}
+                    note={noteFor(r)}
                     saved={!!saved?.has(r.listingId)}
                     onToggleSave={saved === undefined ? undefined : () => toggle(r.listingId)}
                   />
@@ -333,6 +381,15 @@ function Pill({ children, onClick, active }: { children: React.ReactNode; onClic
     >
       {children}
     </button>
+  );
+}
+
+function SectionTitle({ children, icon }: { children: React.ReactNode; icon?: React.ReactNode }) {
+  return (
+    <h2 className="flex items-center gap-1.5 pt-1 text-sm font-bold text-primary-700 dark:text-white">
+      {icon}
+      {children}
+    </h2>
   );
 }
 

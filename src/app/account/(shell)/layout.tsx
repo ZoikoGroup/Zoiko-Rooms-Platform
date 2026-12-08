@@ -76,8 +76,9 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
           <UserChatPanel open={chatOpen} onClose={() => setChatOpen(false)} onUnread={handleUnread} />
           {/* "Ask Zoiko" assistant: bottom right; moves up above a screen's sticky bottom
               buttons (and the phone browser's tab bar) so it never covers them (globals.css). */}
-          {/* Hidden while the side menu is open, so it never floats over the menu's backdrop. */}
-          {!mobileOpen && (
+          {/* Hidden while the side menu is open, so it never floats over the menu's backdrop,
+              and on Messages, which has its own Zoiko Rooms Support row (design screen 18). */}
+          {!mobileOpen && !pathname.startsWith("/account/messages") && (
             <UserChatLauncherFab
               open={chatOpen}
               onToggle={() => setChatOpen((o) => !o)}

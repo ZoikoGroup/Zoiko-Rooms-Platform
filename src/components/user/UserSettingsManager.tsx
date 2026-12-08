@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  ArrowLeft,
   Bell,
   Camera,
   CheckCircle2,
@@ -440,19 +439,25 @@ export function UserSettingsManager({
     <div className="space-y-6 pb-16">
       <Toast toast={toast} />
 
-      <header className="flex items-start gap-2">
+      {/* Back on its own row above the title, like every other app screen (AppHeader). */}
+      <header>
         <button
           type="button"
           onClick={leaveSettings}
           aria-label="Back"
-          className="-ml-2 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-primary-700 hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
+          className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full text-primary-700 hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
         >
           <ChevronLeft className="h-6 w-6" />
         </button>
-        <div className="min-w-0">
-          <h1 className="font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">Settings</h1>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">Your profile, sign-in, notifications and account.</p>
-        </div>
+        {/* Phones: an open section is its own page, titled with its name (Back returns to
+            the list). Wide screens keep "Settings" with the sidebar beside the section. */}
+        <h1 className="mt-1 font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">
+          <span className="lg:hidden">{sectionOpen ? SECTIONS.find((x) => x.id === section)?.label : "Settings"}</span>
+          <span className="hidden lg:inline">Settings</span>
+        </h1>
+        <p className={cn("mt-1 text-sm text-neutral-600 dark:text-neutral-300", sectionOpen && "hidden lg:block")}>
+          Your profile, sign-in, notifications and account.
+        </p>
       </header>
 
       {loadError && (
@@ -499,21 +504,6 @@ export function UserSettingsManager({
         </nav>
 
         <div className={cn("space-y-5 lg:block", sectionOpen ? "block" : "hidden")}>
-          {startWithList && (
-            <button
-              type="button"
-              onClick={backToList}
-              className="flex items-center gap-2 text-sm font-bold text-primary-800 dark:text-primary-200 lg:hidden"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              All settings
-            </button>
-          )}
-          {sectionOpen && (
-            <h2 className="font-heading text-lg font-extrabold text-neutral-900 dark:text-white lg:hidden">
-              {SECTIONS.find((x) => x.id === section)?.label}
-            </h2>
-          )}
           {section === "profile" && (
             <>
               <section className={cardCls}>

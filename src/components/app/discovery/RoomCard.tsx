@@ -47,6 +47,7 @@ export function RoomCard({
   currency,
   minStayMonths,
   note,
+  distance,
   saved,
   onToggleSave,
 }: {
@@ -58,6 +59,8 @@ export function RoomCard({
   minStayMonths: number;
   /** e.g. "Under offer", "Applications closed", "Applied". */
   note?: string;
+  /** e.g. "3 km away", for rooms near the person. */
+  distance?: string;
   saved?: boolean;
   onToggleSave?: () => void;
 }) {
@@ -83,6 +86,7 @@ export function RoomCard({
         </div>
         <div className="text-xs text-slate-500 dark:text-slate-400">
           Minimum {minStayMonths} {minStayMonths === 1 ? "month" : "months"}
+          {distance && <span className="font-semibold text-primary-700 dark:text-primary-200"> · {distance}</span>}
         </div>
         {/* Every published room passed all three checks (see RoomPassport). */}
         <div className="mt-2 flex flex-wrap gap-1.5">
