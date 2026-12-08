@@ -48,6 +48,7 @@ import {
 import type { SupportLinkedType, SupportTicket, SupportTicketStatus } from "@/lib/types";
 
 import { SupportCaseRow } from "@/components/user/SupportCaseRow";
+import { BackButton } from "@/components/app/ui";
 
 export type CaseStatus = "action" | "inreview" | "submitted" | "resolved" | "closed";
 
@@ -605,6 +606,9 @@ export function UserHelpSupportManager() {
       {/* ========================================================================= */}
       {view === "home" && (
         <div className="space-y-6">
+          <div className="-mb-2">
+            <BackButton />
+          </div>
           {/* Hero Section */}
           <section className="relative overflow-hidden rounded-3xl bg-[#0E2F73] p-6 text-white shadow-xl sm:p-8">
             <div className="relative z-10 space-y-4">

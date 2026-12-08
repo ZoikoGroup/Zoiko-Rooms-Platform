@@ -157,3 +157,27 @@ def test_smtp_server_error_is_caught_not_raised(monkeypatch, caplog):
 
     assert sent is False
     assert any("failed to send email" in r.message for r in caplog.records)
+
+
+def test_signup_sends_welcome_and_confirmation_over_smtp_ssl(client, monkeypatch, tmp_path):
+    """End to end: POST /api/users/register with GoDaddy-style settings (port
+    465, implicit SSL) must hand BOTH signup emails to the SMTP server -- not
+    the dev outbox, which is what silently happened while EMAIL_PROVIDER=file."""
+    _configure_smtp(monkeypatch, host="smtpout.example.test", port=465, use_tls=False, use_ssl=True)
+    monkeypatch.setattr(mailer, "DEV_MAIL_OUTBOX_DIR", tmp_path / "outbox")
+    _FakeSMTP.instances.clear()
+    monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", _FakeSMTP)
+    monkeypatch.setattr(mailer.smtplib, "SMTP", None)  # STARTTLS path must not be used
+
+    r = client.post(
+        "/api/users/register",
+        json={"email": "smtp-signup@example.com", "password": "password123", "fullName": "Smtp Signup"},
+    )
+    assert r.status_code == 201, r.text
+
+    sent = [m for fake in _FakeSMTP.instances for m in fake.sent_messages]
+    assert [m["To"] for m in sent] == ["smtp-signup@example.com", "smtp-signup@example.com"]
+    assert all(fake.port == 465 and not fake.started_tls for fake in _FakeSMTP.instances)
+    confirmation = next(m for m in sent if "/account/confirm-email?token=" in m.get_body(("plain",)).get_content())
+    assert "Confirm" in confirmation["Subject"] or "confirm" in confirmation["Subject"]
+    assert not (tmp_path / "outbox").exists(), "nothing may be written to the dev outbox in smtp mode"

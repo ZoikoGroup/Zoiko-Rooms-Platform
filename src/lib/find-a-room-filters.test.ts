@@ -47,8 +47,16 @@ describe("Find a Room filters in the address", () => {
     expect(out.has("price")).toBe(false);
   });
 
+  it("accepts a typed-in stay of 1 to 60 whole months", () => {
+    expect(read("stay=7").stayMonths).toBe(7);
+    expect(read("stay=60").stayMonths).toBe(60);
+    expect(read("stay=61").stayMonths).toBe(0);
+    expect(read("stay=2.5").stayMonths).toBe(0);
+    expect(read("stay=-3").stayMonths).toBe(0);
+  });
+
   it("ignores values the page doesn't offer", () => {
-    const f = read("price=abc&furnished=maybe&avail=never&sort=random&view=3d&stay=7&move=tomorrow&bath=Heated,Private&amen=Pool,Wi-Fi");
+    const f = read("price=abc&furnished=maybe&avail=never&sort=random&view=3d&stay=99&move=tomorrow&bath=Heated,Private&amen=Pool,Wi-Fi");
     expect(f.price).toBe("all");
     expect(f.furnished).toBe("all");
     expect(f.availability).toBe("all");

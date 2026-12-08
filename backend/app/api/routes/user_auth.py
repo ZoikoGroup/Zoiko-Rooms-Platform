@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -8,7 +8,7 @@ from app.core.mailer import send_password_reset_email, send_signup_email_confirm
 from app.core.no_password import require_password
 from app.core.password_policy import require_strong
 from app.core.rate_limit import login_limiter
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, decode_access_token_claims, verify_password
 from app.crud import notification as notif_crud
 from app.crud.password_reset import create_reset_token, reset_password_with_token
 from app.crud.user import (
@@ -39,8 +39,15 @@ router = APIRouter(prefix="/api/users", tags=["user-auth"])
 GENERIC_FORGOT_PASSWORD_MESSAGE = "If an account exists for that email, a password reset link has been sent."
 
 
-def _set_user_cookie(response: Response, email: str) -> None:
-    token = create_access_token(subject=email, token_type="user")
+def session_remembered(token: str | None) -> bool:
+    """Whether the current session was signed in with "Remember me"."""
+    claims = decode_access_token_claims(token) if token else None
+    return bool(claims and claims.get("rem"))
+
+
+def _set_user_cookie(response: Response, email: str, remember: bool = False) -> None:
+    minutes = settings.user_remember_days * 24 * 60 if remember else settings.jwt_expire_minutes
+    token = create_access_token(subject=email, token_type="user", expire_minutes=minutes, remember=remember)
     response.set_cookie(
         key=USER_COOKIE_NAME,
         value=token,
@@ -51,7 +58,7 @@ def _set_user_cookie(response: Response, email: str) -> None:
         # None when Secure is also set, so fall back to Lax for local http dev.
         samesite="none" if settings.cookie_secure else "lax",
         domain=settings.cookie_domain or None,
-        max_age=settings.jwt_expire_minutes * 60,
+        max_age=minutes * 60,
         path="/",
     )
 
@@ -108,7 +115,7 @@ def login_user(payload: UserLoginRequest, response: Response, db: Session = Depe
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated")
 
-    _set_user_cookie(response, user.email)
+    _set_user_cookie(response, user.email, remember=payload.remember)
     return user
 
 
@@ -162,6 +169,7 @@ def change_user_password(
     response: Response,
     user: UserAccount = Depends(get_current_user),
     db: Session = Depends(get_db),
+    zoiko_user_token: str | None = Cookie(default=None, alias=USER_COOKIE_NAME),
 ):
     """Change user password. Signs out every other session; this one gets a
     fresh cookie."""
@@ -173,7 +181,7 @@ def change_user_password(
 
     update_user_password(db, user, payload.new_password)
     revoke_sessions(db, user)
-    _set_user_cookie(response, user.email)
+    _set_user_cookie(response, user.email, remember=session_remembered(zoiko_user_token))
     return {"ok": True}
 
 

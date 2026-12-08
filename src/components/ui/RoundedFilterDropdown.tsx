@@ -26,6 +26,9 @@ export interface RoundedFilterDropdownProps {
  * Custom rounded filter dropdown with a rounded trigger box
  * and a rounded popover options container matching the Figma design system.
  */
+/** Widest the options menu gets on phones (max-w-[280px] below). */
+const MENU_MAX_WIDTH = 280;
+
 export function RoundedFilterDropdown({
   label,
   value,
@@ -40,7 +43,21 @@ export function RoundedFilterDropdown({
   id,
 }: RoundedFilterDropdownProps) {
   const [open, setOpen] = useState(false);
+  // The side the menu opens to: `align`, unless the menu would run off the screen there
+  // (filters sit two to a row on phones, so a left-column menu can't hang to the left).
+  const [side, setSide] = useState<"left" | "right">(align);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  function toggle(button: HTMLButtonElement) {
+    if (!open) {
+      const r = button.getBoundingClientRect();
+      const menu = Math.min(MENU_MAX_WIDTH, window.innerWidth - 16);
+      if (align === "left" && r.left + menu > window.innerWidth - 8 && r.right - menu >= 8) setSide("right");
+      else if (align === "right" && r.right - menu < 8 && r.left + menu <= window.innerWidth - 8) setSide("left");
+      else setSide(align);
+    }
+    setOpen((prev) => !prev);
+  }
 
   // Close when clicking outside
   useEffect(() => {
@@ -89,7 +106,7 @@ export function RoundedFilterDropdown({
         <button
           type="button"
           id={id}
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={(e) => toggle(e.currentTarget)}
           aria-haspopup="listbox"
           aria-expanded={open}
           className={`w-full ${heightClass} pr-3.5 bg-white dark:bg-slate-800 border rounded-full text-xs text-[#0C2B4E] dark:text-slate-200 outline-none flex items-center justify-between cursor-pointer transition shadow-2xs ${
@@ -111,7 +128,7 @@ export function RoundedFilterDropdown({
           <div
             role="listbox"
             className={`absolute top-full ${
-              align === "right" ? "right-0" : "left-0"
+              side === "right" ? "right-0" : "left-0"
             } min-w-full w-max max-w-[280px] sm:max-w-[340px] max-h-64 overflow-y-auto mt-2 z-50 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/80 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/50 p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150`}
           >
             {options.map((opt) => {
