@@ -1055,8 +1055,8 @@ export function RentBrowser() {
           </div>
 
           {/* ZR-SEARCH-003: only after a genuine zero result, and only if the visitor opts in. */}
-          {/* The filters above narrow the external rooms too (rent, room type, sort); the ones a source cannot
-              answer are listed as not applied. Changing a filter never asks a source for anything new. */}
+          {/* The external rooms have their own filter bar (rent, type, bedrooms, bathrooms, size, age). The filters
+              above are for Zoiko Rooms listings only. Changing either never asks a source for anything new. */}
           {/* Typing alone does not ask other sources about the place; this does. */}
           {!loadingBackend &&
             activeLocationQuery.trim().length >= 3 &&
@@ -1072,19 +1072,8 @@ export function RentBrowser() {
           {!loadingBackend && (
             <ExternalRoomSuggestions
               city={externalCity}
-              filters={{
-                price: priceFilter,
-                priceCurrency,
-                rates: rates?.usdPerUnit ?? null,
-                roomType: roomTypeFilter,
-                furnished: furnishedFilter,
-                availability: availabilityFilter,
-                stayMonths,
-                bathrooms: selectedBathrooms,
-                amenities: selectedAmenities,
-                accessibility: selectedAccessibility,
-                sortBy,
-              }}
+              displayCurrency={priceCurrency}
+              rates={rates?.usdPerUnit ?? null}
             />
           )}
         </section>
@@ -1111,7 +1100,7 @@ export function RentBrowser() {
               const weeks = Math.max(1, Math.round(diffDays / 7));
               mismatchNote = `Not an exact match — available ${weeks} ${weeks === 1 ? "week" : "weeks"} after your move-in`;
             } else if (stayMonths && room.minStayMonths > stayMonths) {
-              mismatchNote = `Minimum stay ${room.minStayMonths} months is longer than your ${stayMonths}-month stay`;
+              mismatchNote = `Minimum stay ${room.minStayMonths} ${room.minStayMonths === 1 ? "month" : "months"} is longer than your ${stayMonths}-month stay`;
             }
 
             return (
@@ -1227,7 +1216,7 @@ export function RentBrowser() {
                         {rentView(room).main}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        / month{rentView(room).listed ? ` (listed at ${rentView(room).listed})` : ""} · Minimum {room.minStayMonths} months
+                        / month{rentView(room).listed ? ` (listed at ${rentView(room).listed})` : ""} · Minimum {room.minStayMonths} {room.minStayMonths === 1 ? "month" : "months"}
                       </p>
                     </div>
 
@@ -1341,7 +1330,7 @@ export function RentBrowser() {
                       <span className="text-xs font-normal"> / month{rentView(drawerRoom).listed ? ` (listed at ${rentView(drawerRoom).listed})` : ""}</span>
                     </p>
                     <p className="text-xs text-slate-500">
-                      Min stay: {drawerRoom.minStayMonths} months · Available: {drawerRoom.availableDate}
+                      Min stay: {drawerRoom.minStayMonths} {drawerRoom.minStayMonths === 1 ? "month" : "months"} · Available: {drawerRoom.availableDate}
                     </p>
                   </div>
 
@@ -1446,7 +1435,7 @@ export function RentBrowser() {
                         </div>
                         <div className="flex justify-between">
                           <span className="font-semibold text-slate-500">Minimum stay:</span>
-                          <span className="font-bold text-[#0E2F73] dark:text-white">{drawerRoom.minStayMonths} months</span>
+                          <span className="font-bold text-[#0E2F73] dark:text-white">{drawerRoom.minStayMonths} {drawerRoom.minStayMonths === 1 ? "month" : "months"}</span>
                         </div>
                         <div className="flex justify-between">
                           <span className="font-semibold text-slate-500">Application status:</span>

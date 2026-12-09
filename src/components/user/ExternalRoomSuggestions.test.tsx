@@ -262,85 +262,162 @@ describe("ExternalRoomSuggestions", () => {
     expect(claimInterests).not.toHaveBeenCalled();
   });
 
-  describe("the page's filters", () => {
-    const TWO: WebsiteExternalSearch = {
+  describe("the external room filters (their own bar, separate from the Zoiko Rooms filters)", () => {
+    const details = (over: Record<string, number | null>) => ({
+      bedrooms: 1, bathrooms: 1, squareFeet: 600, yearBuilt: null, daysOnMarket: 10, scope: "WHOLE_UNIT", photos: [], ...over,
+    });
+    const THREE: WebsiteExternalSearch = {
       ...FOUND,
       cards: [
-        { ...CARD, handle: "cheap", rentMonthly: 700 },
-        { ...CARD, handle: "dear", rentMonthly: 1300 },
+        { ...CARD, handle: "cheap", rentMonthly: 700, roomType: "Apartment", roomDetails: details({ bedrooms: 1, daysOnMarket: 40 }) },
+        { ...CARD, handle: "mid", rentMonthly: 1300, roomType: "Single Family", roomDetails: details({ bedrooms: 3, bathrooms: 2, squareFeet: 1400, daysOnMarket: 5 }) },
+        { ...CARD, handle: "dear", rentMonthly: 2500, roomType: "Single Family", roomDetails: details({ bedrooms: 4, bathrooms: 3, squareFeet: 2200, daysOnMarket: 20 }) },
       ],
     };
-    const FILTERS = {
-      price: "all", priceCurrency: "GBP", rates: null, roomType: "all", furnished: "all", availability: "all",
-      stayMonths: 0, bathrooms: [] as string[], amenities: [] as string[], accessibility: [] as string[],
-      sortBy: "best" as const,
-    };
     const asks = () => screen.queryAllByRole("button", { name: /request verification/i });
+    /** Open a filter by its label and choose an option. */
+    function pick(label: string, option: string) {
+      fireEvent.click(screen.getByText(label).parentElement!.querySelector("button")!);
+      fireEvent.click(screen.getByRole("option", { name: option }));
+    }
+    const prices = () => screen.getAllByText(/^[£$][\d,]+$/).map((n) => n.textContent);
 
-    it("shows every room when no filter is set, and says nothing about filters", async () => {
-      vi.mocked(searchExternalRooms).mockResolvedValue(TWO);
-      render(<ExternalRoomSuggestions city="Leeds" filters={FILTERS} />);
-      await waitFor(() => expect(asks()).toHaveLength(2));
-      expect(screen.queryByLabelText("External room filters")).toBeNull();
+    it("shows its own filter bar with only filters a source can answer", async () => {
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      const bar = screen.getByLabelText("Filter external rooms");
+      for (const name of ["Price (per month)", "Property type", "Bedrooms", "Bathrooms", "Size", "Listed", "Sort by"]) {
+        expect(bar.textContent).toContain(name);
+      }
+      for (const name of ["Furnished", "Amenities", "Availability", "Accessibility"]) expect(bar.textContent).not.toContain(name);
+      expect(screen.queryByLabelText("External room filters")).toBeNull(); // nothing chosen yet, nothing said
     });
 
     it("a price limit keeps only the rooms within it, and says how many of how many", async () => {
-      vi.mocked(searchExternalRooms).mockResolvedValue(TWO);
-      render(<ExternalRoomSuggestions city="Leeds" filters={{ ...FILTERS, price: "1000" }} />);
-      await waitFor(() => expect(asks()).toHaveLength(1));
-      expect(screen.getByLabelText("External room filters").textContent).toContain("Showing 1 of 2 external rooms");
-      expect(screen.getByLabelText("External room filters").textContent).toContain("Price up to 1,000 GBP");
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      pick("Price (per month)", "Up to £1,000");
+      expect(asks()).toHaveLength(1);
+      const note = screen.getByLabelText("External room filters").textContent;
+      expect(note).toContain("Showing 1 of 3 external rooms");
+      expect(note).toContain("Price up to 1,000 GBP");
+    });
+
+    it("filters by property type, bedrooms, bathrooms, size and how recently listed", async () => {
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      pick("Property type", "Single Family");
+      expect(asks()).toHaveLength(2);
+      pick("Bedrooms", "4+ beds");
+      expect(asks()).toHaveLength(1);
+      pick("Bedrooms", "Any");
+      pick("Bathrooms", "2+ baths");
+      expect(asks()).toHaveLength(2);
+      pick("Size", "2,000+ sq ft");
+      expect(asks()).toHaveLength(1);
+      pick("Size", "Any size");
+      pick("Listed", "Within 7 days");
+      expect(asks()).toHaveLength(1); // only the one listed 5 days ago
     });
 
     it("changing a filter re-filters the rooms already shown and never searches again", async () => {
-      vi.mocked(searchExternalRooms).mockResolvedValue(TWO);
-      const { rerender } = render(<ExternalRoomSuggestions city="Leeds" filters={FILTERS} />);
-      await waitFor(() => expect(asks()).toHaveLength(2));
-      rerender(<ExternalRoomSuggestions city="Leeds" filters={{ ...FILTERS, price: "1000" }} />);
-      expect(asks()).toHaveLength(1);
-      rerender(<ExternalRoomSuggestions city="Leeds" filters={{ ...FILTERS, price: "2000" }} />);
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      pick("Bedrooms", "3+ beds");
       expect(asks()).toHaveLength(2);
+      pick("Bedrooms", "1+ beds");
+      expect(asks()).toHaveLength(3);
       expect(searchExternalRooms).toHaveBeenCalledTimes(1); // no new request to a source for any filter change
     });
 
-    it("names the filters a source cannot answer, and does not use them to hide rooms", async () => {
-      vi.mocked(searchExternalRooms).mockResolvedValue(TWO);
-      render(<ExternalRoomSuggestions city="Leeds" filters={{ ...FILTERS, furnished: "yes", amenities: ["Wi-Fi"] }} />);
-      await waitFor(() => expect(asks()).toHaveLength(2));
-      const text = screen.getByLabelText("External room filters").textContent ?? "";
-      expect(text).toContain("Not applied to external rooms");
-      expect(text).toContain("Furnished, Amenities");
-    });
-
     it("when nothing matches it says so, offers all the rooms, and can apply the filters again", async () => {
-      vi.mocked(searchExternalRooms).mockResolvedValue(TWO);
-      render(<ExternalRoomSuggestions city="Leeds" filters={{ ...FILTERS, price: "100" }} />);
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      pick("Price (per month)", "Up to £500");
       expect(await screen.findByText(/no external rooms match your filters/i)).toBeInTheDocument();
-      expect(screen.getByText(/2 external rooms are available in Leeds/i)).toBeInTheDocument();
+      expect(screen.getByText(/3 external rooms are available in Leeds/i)).toBeInTheDocument();
       expect(asks()).toHaveLength(0);
 
-      fireEvent.click(screen.getByRole("button", { name: /show all 2 external rooms/i }));
-      expect(asks()).toHaveLength(2);
+      fireEvent.click(screen.getByRole("button", { name: /show all 3 external rooms/i }));
+      expect(asks()).toHaveLength(3);
       expect(screen.getByText(/your filters are not applied/i)).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: /apply my filters/i }));
       expect(asks()).toHaveLength(0);
     });
 
-    it("sorts by rent when asked", async () => {
-      vi.mocked(searchExternalRooms).mockResolvedValue({
-        ...TWO, cards: [{ ...CARD, handle: "dear", rentMonthly: 1300 }, { ...CARD, handle: "cheap", rentMonthly: 700 }],
-      });
-      render(<ExternalRoomSuggestions city="Leeds" filters={{ ...FILTERS, sortBy: "plow" }} />);
-      await waitFor(() => expect(asks()).toHaveLength(2));
-      const prices = screen.getAllByText(/^£[\d,]+$/).map((n) => n.textContent);
-      expect(prices).toEqual(["£700", "£1,300"]);
+    it("clears every external filter at once", async () => {
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      pick("Bedrooms", "4+ beds");
+      pick("Size", "2,000+ sq ft");
+      expect(asks()).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: /clear external filters/i }));
+      expect(asks()).toHaveLength(3);
     });
 
-    it("works without any filters prop (other pages, tests)", async () => {
-      vi.mocked(searchExternalRooms).mockResolvedValue(TWO);
-      render(<ExternalRoomSuggestions city="Leeds" />);
-      await waitFor(() => expect(asks()).toHaveLength(2));
+    it("sorts by rent and by newest listed", async () => {
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      pick("Sort by", "Price: high to low");
+      expect(prices()).toEqual(["£2,500", "£1,300", "£700"]);
+      pick("Sort by", "Price: low to high");
+      expect(prices()).toEqual(["£700", "£1,300", "£2,500"]);
+      pick("Sort by", "Newest listed");
+      expect(prices()).toEqual(["£1,300", "£2,500", "£700"]); // 5, 20 and 40 days
+    });
+
+    it("shows the newest rooms first without the visitor choosing anything", async () => {
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      expect(prices()).toEqual(["£1,300", "£2,500", "£700"]);
+      expect(screen.queryByRole("button", { name: /clear external filters/i })).toBeNull();
+    });
+
+    it("offers a State filter and a hint only when the rooms are in more than one state", async () => {
+      const MIXED: WebsiteExternalSearch = {
+        ...THREE,
+        cards: [
+          { ...THREE.cards[0], locationRegion: "AK" },
+          { ...THREE.cards[1], locationRegion: "MA" },
+          { ...THREE.cards[2], locationRegion: "AK" },
+        ],
+      };
+      vi.mocked(searchExternalRooms).mockResolvedValue(MIXED);
+      render(<ExternalRoomSuggestions city="Palmer" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      expect(screen.getByText(/exists in 2 states \(AK, MA\)/i)).toBeInTheDocument();
+      pick("State", "AK");
+      expect(asks()).toHaveLength(2);
+      expect(screen.getByLabelText("External room filters").textContent).toContain("State: AK");
+      expect(searchExternalRooms).toHaveBeenCalledTimes(1); // choosing a state never searches again
+    });
+
+    it("has no State filter when every room is in one state, or in no US state", async () => {
+      vi.mocked(searchExternalRooms).mockResolvedValue({
+        ...THREE, cards: THREE.cards.map((c) => ({ ...c, locationRegion: "AK" })),
+      });
+      render(<ExternalRoomSuggestions city="Palmer, AK" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      expect(screen.queryByText("State")).toBeNull();
+      expect(screen.queryByText(/exists in/i)).toBeNull();
+    });
+
+    it("offers only the property types the source returned", async () => {
+      vi.mocked(searchExternalRooms).mockResolvedValue(THREE);
+      render(<ExternalRoomSuggestions city="Leeds" displayCurrency="GBP" />);
+      await waitFor(() => expect(asks()).toHaveLength(3));
+      fireEvent.click(screen.getByText("Property type").parentElement!.querySelector("button")!);
+      const names = screen.getAllByRole("option").map((o) => o.textContent);
+      expect(names).toEqual(["Any type", "Apartment", "Single Family"]);
     });
   });
 

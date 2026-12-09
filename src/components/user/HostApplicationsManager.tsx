@@ -141,7 +141,7 @@ function buildApplicationRecord(
     : "Rent not set";
 
   const termText = listing?.defaultTermMonths
-    ? `Minimum ${listing.defaultTermMonths} months`
+    ? `Minimum ${listing.defaultTermMonths} ${listing.defaultTermMonths === 1 ? "month" : "months"}`
     : "Term not set";
 
   const roomStatus = status === "selected" ? "offer" : "available";

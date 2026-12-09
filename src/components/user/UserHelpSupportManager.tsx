@@ -446,8 +446,8 @@ export function UserHelpSupportManager() {
       setReplyError("Please upload the requested document or enter your response.");
       return;
     }
-    if (target.st !== "action" && !replyText.trim()) {
-      setReplyError("Write a reply first.");
+    if (target.st !== "action" && !replyFile && !replyText.trim()) {
+      setReplyError("Write a reply or attach a file first.");
       return;
     }
 
@@ -1647,11 +1647,11 @@ export function UserHelpSupportManager() {
                 <div className="flex items-center justify-between pt-1">
                   <label className="cursor-pointer text-xs font-bold text-slate-600 hover:text-slate-900 dark:text-slate-400">
                     <Upload className="h-3.5 w-3.5 inline mr-1" />
-                    Attach file
+                    {replyFile ? `Attached: ${replyFile.name} (change)` : "Attach file"}
                     <input
                       type="file"
                       className="sr-only"
-                      onChange={(e) => setReplyFile(e.target.files?.[0] || null)}
+                      onChange={(e) => { setReplyFile(e.target.files?.[0] || null); setReplyError(""); e.target.value = ""; }}
                     />
                   </label>
                   <button

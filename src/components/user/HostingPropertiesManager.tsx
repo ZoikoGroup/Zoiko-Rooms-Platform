@@ -35,6 +35,7 @@ import {
   errorMessage,
   listHostedApplications,
   listHostedListings,
+  archiveHostedProperty,
   listHostedProperties,
   listHostedRoomOccupancies,
   listHostedRooms,
@@ -318,13 +319,15 @@ export function HostingPropertiesManager() {
   // Load live data from FastAPI + PostgreSQL backend
   const load = useCallback(async () => {
     try {
-      const [owned, openRegions, hostedListings, hostedApps] = await Promise.all([
+      const [ownedAll, openRegions, hostedListings, hostedApps] = await Promise.all([
         listHostedProperties(),
         listOpenJurisdictions().catch(() => [] as OpenJurisdiction[]),
         listHostedListings().catch(() => [] as HostedListing[]),
         listHostedApplications().catch(() => [] as Application[]),
       ]);
 
+      // Archived properties leave the active list (BUG-038).
+      const owned = ownedAll.filter((p) => p.status !== "archived");
       setProperties(owned);
       setRegions(openRegions);
       setListings(hostedListings);
@@ -1361,7 +1364,15 @@ export function HostingPropertiesManager() {
                         role="menuitem"
                         onClick={() => {
                           setOpenPropertyMenuId(null);
-                          showToast(`Archiving property ${prop.name}...`);
+                          void (async () => {
+                            try {
+                              await archiveHostedProperty(prop.id);
+                              showToast(`Archived ${prop.name}.`);
+                              await load();
+                            } catch (err) {
+                              showToast(errorMessage(err, "Could not archive this property."), "error");
+                            }
+                          })();
                         }}
                         className="w-full text-left px-4 py-2 text-xs font-semibold text-[#B42318] hover:bg-red-50 dark:hover:bg-red-950/20 flex items-center gap-2 border-t border-slate-100 dark:border-slate-800 mt-1"
                       >

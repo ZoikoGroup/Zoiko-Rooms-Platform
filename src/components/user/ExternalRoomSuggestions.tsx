@@ -9,8 +9,16 @@ import { CARD_ACTION_CLASS, ExternalRoomCard, cardTitle } from "@/components/use
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
 import { PhoneInputWithCountry } from "@/components/ui/PhoneInputWithCountry";
 import { LEAD_SUMMARY_FIELDS, requestProviderContact } from "@/lib/external-search";
-import { filterExternalCards, type ExternalFilterInput } from "@/lib/external-room-filters";
-import { aboveValue, humanizeRoomType, priceStepsFor } from "@/lib/find-a-room-search";
+import { ExternalRoomFilterBar } from "@/components/user/ExternalRoomFilterBar";
+import {
+  NO_EXTERNAL_FILTERS,
+  externalPropertyTypes,
+  externalStates,
+  filterExternalCards,
+  hasExternalFilters,
+  type ExternalFilterInput,
+} from "@/lib/external-room-filters";
+import { humanizeRoomType, priceStepsFor } from "@/lib/find-a-room-search";
 import { formatCurrency, todayIsoDate } from "@/lib/utils";
 import { splitPhoneNumber, validatePhoneWithCountry } from "@/lib/phone-validation";
 import { findARoomReturn } from "@/lib/safe-next";
@@ -93,11 +101,23 @@ function marketOrder(): string[] {
  * provider contact, link or exact address. Asking Zoiko Rooms to contact the provider needs a signed-in
  * account and the renter's own consent.
  */
-export function ExternalRoomSuggestions({ city, filters }: { city: string; filters?: ExternalFilterInput }) {
+export function ExternalRoomSuggestions({
+  city,
+  displayCurrency,
+  rates,
+}: {
+  city: string;
+  /** The currency the visitor browses in: prices and the price filter are shown in it. */
+  displayCurrency?: string | null;
+  /** Indicative exchange rates (USD per unit). Null = rooms are compared in their own currency only. */
+  rates?: Record<string, number> | null;
+}) {
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<WebsiteExternalSearch | null>(null);
   // The visitor can look past their filters at everything the source returned for the city.
   const [showAll, setShowAll] = useState(false);
+  // These filters belong to the external rooms only; the Zoiko Rooms filters above do not touch them.
+  const [filterChoice, setFilterChoice] = useState(NO_EXTERNAL_FILTERS);
   const [error, setError] = useState("");
   const [active, setActive] = useState<WebsiteExternalCard | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -322,34 +342,37 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
   }, [result, details.room_type]);
 
   const budgetChoices = useMemo(() => {
-    const currency = filters?.priceCurrency || active?.currency || "USD";
-    const steps = priceStepsFor(currency, filters?.rates);
+    const currency = displayCurrency || active?.currency || "USD";
+    const steps = priceStepsFor(currency, rates);
     const top = Math.max(...steps);
     const fmt = (n: number) => formatCurrency(n, currency);
     return [
       ...steps.map((v) => ({ value: `Up to ${fmt(v)} / month`, label: `Up to ${fmt(v)}` })),
       { value: `Above ${fmt(top)} / month`, label: `Above ${fmt(top)}` },
     ];
-  }, [filters, active]);
+  }, [displayCurrency, rates, active]);
 
   function toggleConsent(key: string) {
     setConsent((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]));
   }
 
-  // The page's filters, applied here to the rooms already returned. Changing a filter never triggers a new
+  // The external filters, applied here to the rooms already returned. Changing one never triggers a new
   // search, so it never costs a request to a source.
-  const filtered = useMemo(
-    () => (result && filters ? filterExternalCards(result.cards, filters) : null),
-    [result, filters],
+  const filters: ExternalFilterInput = useMemo(
+    () => ({ ...filterChoice, priceCurrency: displayCurrency || "USD", rates: rates ?? null }),
+    [filterChoice, displayCurrency, rates],
   );
-  const filtersActive = Boolean(filtered && (filtered.applied.length > 0 || filtered.notApplied.length > 0));
+  const filtered = useMemo(() => (result ? filterExternalCards(result.cards, filters) : null), [result, filters]);
+  const propertyTypes = useMemo(() => externalPropertyTypes(result?.cards ?? []), [result]);
+  const states = useMemo(() => externalStates(result?.cards ?? []), [result]);
+  const filtersActive = hasExternalFilters(filters);
   const visibleCards = result ? (filtered && !showAll ? filtered.cards : result.cards) : [];
 
   if (!searching && !result && !error && !active && !note) return null;
   return (
     <section
       aria-label="External room search"
-      className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 text-left shadow-xs dark:border-slate-800 dark:bg-slate-900"
+      className="mt-6 rounded-3xl border border-slate-200 bg-white p-4 text-left sm:p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900"
     >
       {searching && (
         <p role="status" className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
@@ -382,6 +405,18 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
             Newest listings first. Rooms advertised for a long time are left out, because they may already be taken.
           </p>
 
+          <ExternalRoomFilterBar
+            value={filters}
+            onChange={(next) => {
+              const { priceCurrency: _c, rates: _r, ...choice } = next;
+              void _c; void _r;
+              setFilterChoice(choice);
+            }}
+            propertyTypes={propertyTypes}
+            states={states}
+            city={city}
+          />
+
           {filtered && filtersActive && (
             <div className="mt-3 space-y-1 text-xs text-slate-600 dark:text-slate-400" aria-label="External room filters">
               {showAll ? (
@@ -396,11 +431,7 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
                   {filtered.applied.length > 0 && (
                     <p>
                       Showing {filtered.cards.length} of {filtered.total} external rooms: {filtered.applied.join(" · ")}.
-                    </p>
-                  )}
-                  {filtered.notApplied.length > 0 && (
-                    <p>
-                      Not applied to external rooms, because the source does not provide it: {filtered.notApplied.join(", ")}.
+                      A room that does not state a value is left out when you filter on it.
                     </p>
                   )}
                   {filtered.hiddenByCurrency > 0 && (
@@ -436,8 +467,8 @@ export function ExternalRoomSuggestions({ city, filters }: { city: string; filte
               <li key={card.handle}>
                 <ExternalRoomCard
                   card={card}
-                  displayCurrency={filters?.priceCurrency || null}
-                  rates={filters?.rates ?? null}
+                  displayCurrency={displayCurrency || null}
+                  rates={rates ?? null}
                   action={
                     <button
                       type="button"

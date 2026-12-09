@@ -136,7 +136,7 @@ export interface Property {
   city: string;
   /** Optional -- used only as an OCR fallback signal for property verification when the formal address doesn't match. */
   landmark: string | null;
-  status: "active" | "inactive";
+  status: "active" | "inactive" | "archived";
   /** The region whose market policy, market release and agreement clauses apply to this property. */
   jurisdictionCode: string;
   /** True once a live listing or tenancy is bound to the region's rules -- the region can no longer change. */

@@ -22,6 +22,7 @@ looked up once and invited once, however many customers asked about it and whate
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from urllib.parse import quote
 from dataclasses import asdict, dataclass
@@ -32,7 +33,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.field_encryption import decrypt_text
+from app.core.field_encryption import decrypt_text, encrypt_text
 from app.models.external_search import (
     ExternalInterestOutcome, ExternalListingInvitation, ExternalOpportunity, ExternalPendingInterest, ProviderSuppression,
 )
@@ -77,14 +78,29 @@ _EMAIL_SHAPE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]{2,}$")
 
 
 def set_provider_email(db: Session, interest: Interest, email: str) -> str:
-    """The super admin corrects the address the invitation goes to (a wrong, outdated or test address). Only for a
-    room that has been saved as an opportunity. Nothing is sent by this; the usual policy checks still run on send."""
+    """The super admin corrects the address the invitation goes to (a wrong, outdated or test address). Works for a
+    customer who has signed up (the saved room) and for one who has only left details (the room kept inside their
+    saved interest). Nothing is sent by this; the usual policy checks still run on send."""
     cleaned = (email or "").strip()
-    if interest.opp is None:
-        raise ValueError("This entry has no saved room yet, so its contact cannot be edited.")
     if len(cleaned) > 254 or not _EMAIL_SHAPE.match(cleaned):
         raise ValueError("Enter one valid email address.")
-    interest.opp.provider_contact_encrypted = encrypt_optional(cleaned)
+    if interest.opp is not None:
+        interest.opp.provider_contact_encrypted = encrypt_optional(cleaned)
+        db.flush()
+        return cleaned
+    row = interest.pending
+    if row is None or not row.payload_encrypted:
+        raise ValueError("This entry has no saved room yet, so its contact cannot be edited.")
+    try:
+        payload = json.loads(decrypt_text(row.payload_encrypted))
+        candidate = payload.get("cand")
+    except (ValueError, TypeError, AttributeError):
+        candidate = None
+    if not isinstance(candidate, dict):
+        raise ValueError("This entry has no saved room yet, so its contact cannot be edited.")
+    candidate["provider_contact"] = cleaned
+    # Same sealed payload, same expiry: only the contact changes, so the 7-day limit on the saved details still holds.
+    row.payload_encrypted = encrypt_text(json.dumps(payload, separators=(",", ":")))
     db.flush()
     return cleaned
 

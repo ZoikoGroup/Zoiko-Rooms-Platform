@@ -1,7 +1,7 @@
 """Hard monthly request budget for paid-after-a-limit APIs.
 
-RentCast's Developer plan includes 50 requests a month and then bills $0.20 for each one
-beyond. A cap here means the app simply stops calling the source for the rest of the month
+RentCast's Foundation plan includes 1,000 requests a month and then bills a per-request
+overage fee. A cap here means the app simply stops calling the source for the rest of the month
 instead of running up a bill. The count is kept in a small file so it survives restarts.
 A cap of 0 turns the guard off.
 """

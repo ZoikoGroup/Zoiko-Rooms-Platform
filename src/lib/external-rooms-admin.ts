@@ -482,6 +482,10 @@ export interface InvitationView {
   rentText: string;
   senderEntity: string;
   privacyUrl: string;
+  /** The provider said they would like to list the room. */
+  responded?: boolean;
+  /** A draft listing was started from this invitation. */
+  claimed?: boolean;
 }
 
 function toView(raw: Json): InvitationView {
@@ -492,11 +496,26 @@ function toView(raw: Json): InvitationView {
     rentText: String(raw.rent_text ?? ""),
     senderEntity: String(raw.sender_entity ?? ""),
     privacyUrl: String(raw.privacy_url ?? ""),
+    responded: raw.responded === true,
+    claimed: raw.claimed === true,
   };
 }
 
 export async function getInvitation(token: string): Promise<InvitationView> {
   return toView(await request<Json>(`/api/public/listing-invitations/view?token=${encodeURIComponent(token)}`));
+}
+
+/** The provider says "I would like to list this room". No account needed; the customers who were interested are told. */
+export async function respondToInvitation(token: string): Promise<InvitationView> {
+  return toView(
+    await request<Json>("/api/public/listing-invitations/respond", { method: "POST", body: JSON.stringify({ token }) }),
+  );
+}
+
+/** The provider, signed in, starts a DRAFT listing from the invitation. Nothing is published by this. */
+export async function claimInvitedRoom(token: string): Promise<{ listingId: string; slug: string; state: string }> {
+  const r = await request<Json>("/api/users/listing-invitations/claim", { method: "POST", body: JSON.stringify({ token }) });
+  return { listingId: String(r.listing_id ?? ""), slug: String(r.slug ?? ""), state: String(r.state ?? "") };
 }
 
 export async function optOutOfInvitations(token: string): Promise<InvitationView> {
