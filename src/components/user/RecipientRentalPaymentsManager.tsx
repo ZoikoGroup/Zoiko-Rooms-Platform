@@ -1312,7 +1312,7 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
           title="Payment methods"
           subtitle="Step-up verification required -- a new payment method only becomes active once you confirm the emailed code."
         />
-        <Button size="sm" onClick={() => setFormOpen(true)}>Save changes</Button>
+        <Button size="sm" onClick={() => setFormOpen(true)}>Add payment method</Button>
       </div>
 
       {instructions.length === 0 ? (
@@ -1500,7 +1500,7 @@ export function InstructionsManager({ instructions, onChanged }: { instructions:
           </p>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={submitting}>Save changes</Button>
+            <Button type="submit" loading={submitting}>Save payment method</Button>
           </div>
         </form>
       </Modal>

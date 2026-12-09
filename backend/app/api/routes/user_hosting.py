@@ -360,6 +360,42 @@ def create_user_property(
     return jurisdiction_service.to_property_read(db, prop)
 
 
+@router.post("/properties/{property_id}/archive", response_model=PropertyRead)
+def archive_user_property(
+    property_id: int,
+    request: Request,
+    user: UserAccount = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Archive a property: it leaves the active list and its live listings are withdrawn.
+    Refused while a tenancy or an unfinished offer/agreement still depends on one of its rooms."""
+    from app.models.listing import Listing
+    from app.models.room import Room
+
+    prop = _get_property_or_404(db, property_id, user)
+    if prop.status == "archived":
+        return jurisdiction_service.to_property_read(db, prop)
+    room_ids = list(db.scalars(select(Room.id).where(Room.property_id == prop.id)))
+    if room_ids:
+        busy = db.scalar(
+            select(Occupancy.id).where(Occupancy.room_id.in_(room_ids),
+                                       Occupancy.status.in_(("PENDING_MOVE_IN", "ACTIVE"))).limit(1))
+        if busy is not None or any(listing_crud._has_unresolved_commitments(db, rid) for rid in room_ids):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "This property still has a tenancy or an unfinished booking. "
+                                "Archive it once those are finished.")
+        listings = db.scalars(select(Listing).where(Listing.room_id.in_(room_ids),
+                                                    Listing.state.in_(("PUBLISHED", "PAUSED", "APPROVED", "QUARANTINED"))))
+        for listing in listings:
+            listing.state = "WITHDRAWN"
+    prop.status = "archived"
+    log_audit_event(db, None, "user_property.archive", "property", str(prop.id), get_correlation_id(request),
+                    reason=f"user:{user.id}")
+    db.commit()
+    db.refresh(prop)
+    return jurisdiction_service.to_property_read(db, prop)
+
+
 @router.put("/properties/{property_id}", response_model=PropertyRead)
 def update_user_property(
     property_id: int,

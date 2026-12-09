@@ -637,6 +637,10 @@ export function updateHostedProperty(propertyId: number, payload: HostedProperty
   });
 }
 
+export function archiveHostedProperty(propertyId: number): Promise<Property> {
+  return apiClientFetch<Property>(`/api/users/hosting/properties/${propertyId}/archive`, { method: "POST" });
+}
+
 export function listHostedRooms(propertyId: number): Promise<Room[]> {
   return apiClientFetch<Room[]>(`/api/users/hosting/properties/${propertyId}/rooms`);
 }
