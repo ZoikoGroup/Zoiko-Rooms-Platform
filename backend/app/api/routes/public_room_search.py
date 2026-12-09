@@ -215,7 +215,7 @@ def public_room_search(
         max_price=payload.max_price,
         room_type=payload.room_type,
         limit_internal=20,
-        limit_external=10,
+        limit_external=20,
     )
     # ZR-SEARCH-003 D01 (website only): probe internal inventory first. A failed
     # probe is INDETERMINATE, never zero, and external sources are not checked.

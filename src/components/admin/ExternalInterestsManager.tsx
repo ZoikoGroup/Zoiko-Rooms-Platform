@@ -106,9 +106,13 @@ const AVAILABILITY_STYLE: Record<AvailabilityAnswer["state"], string> = {
 };
 
 /** Whether the room is available for rent. An "active" source listing is only an advert; only the owner can confirm. */
-function AvailabilityLine({ entry, info, onInfo, onChanged }: {
+function AvailabilityLine({ entry, info, onInfo, onChanged, providerCanBeEmailed = false }: {
   entry: InterestEntry; info: OwnerLookupInfo; onInfo: (i: OwnerLookupInfo) => void; onChanged: () => void;
+  /** The source gave a contact we can email: the provider can say whether the room is free, so asking the source
+   *  (a RentCast request) is tucked away instead of offered. */
+  providerCanBeEmailed?: boolean;
 }) {
+  const [askSource, setAskSource] = useState(!providerCanBeEmailed);
   const [shown, setShown] = useState<{ answer: AvailabilityAnswer; note: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -137,7 +141,19 @@ function AvailabilityLine({ entry, info, onInfo, onChanged }: {
       {shown && shown.note !== a.text && (
         <p role="status" className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-200">{shown.note}</p>
       )}
-      {a.state !== "UNAVAILABLE" && (
+      {a.state !== "UNAVAILABLE" && providerCanBeEmailed && !askSource && (
+        <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-300">
+          The invitation to the provider asks whether the room is still free, so no source request is needed.{" "}
+          <button
+            type="button"
+            onClick={() => setAskSource(true)}
+            className="font-bold text-[#0E2F73] underline dark:text-blue-300"
+          >
+            Check with the source anyway (uses 1 request)
+          </button>
+        </p>
+      )}
+      {a.state !== "UNAVAILABLE" && askSource && (
         <button
           type="button"
           onClick={recheck}
@@ -149,7 +165,7 @@ function AvailabilityLine({ entry, info, onInfo, onChanged }: {
           Recheck with source (uses 1 request)
         </button>
       )}
-      {a.state !== "UNAVAILABLE" && (
+      {a.state !== "UNAVAILABLE" && askSource && (
         <p className="mt-1 text-[11px] text-slate-500">
           This can show a room has been taken down. It cannot confirm a room is available: only the owner can.
           {info.enabled ? ` This month: ${info.used} of ${info.cap || "no limit"}.` : ""}
@@ -385,19 +401,17 @@ function EmailInvite({ entry, onChanged }: { entry: InterestEntry; onChanged: ()
           ) : (
             <p className="text-xs text-slate-500">The source gave no email for this room, so nothing can be emailed.</p>
           )}
-          {entry.key.startsWith("opp-") && (
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(to ?? "");
-                setEditing(true);
-                setNote("");
-              }}
-              className="text-xs font-bold text-[#0E2F73] underline dark:text-blue-300"
-            >
-              Edit address
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(to ?? "");
+              setEditing(true);
+              setNote("");
+            }}
+            className="text-xs font-bold text-[#0E2F73] underline dark:text-blue-300"
+          >
+            Edit address
+          </button>
         </div>
       )}
       {!entry.emailInvite.canSend && entry.emailInvite.blockedReasons.length > 0 && (
@@ -660,6 +674,11 @@ function OpenedEntry({ entry, info, onInfo, onChanged, onLocation }: {
 }) {
   const [looking, setLooking] = useState(false);
   const [status, setStatus] = useState("");
+  // When the source gave a contact we are allowed to email, the invitation is the way to reach the provider and
+  // the provider can say whether the room is free. The steps that spend RentCast requests (owner lookup, a posted
+  // letter) are only needed when nobody can be emailed, so they sit behind "More options".
+  const emailReady = entry.emailInvite.canSend && Boolean(entry.emailInvite.to);
+  const [more, setMore] = useState(false);
 
   async function lookUp() {
     setLooking(true);
@@ -719,15 +738,44 @@ function OpenedEntry({ entry, info, onInfo, onChanged, onLocation }: {
             </dl>
           </div>
           <LocationLine entry={entry} onChanged={onChanged} onAnswer={onLocation} />
-          <AvailabilityLine entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} />
+          <AvailabilityLine entry={entry} info={info} onInfo={onInfo} onChanged={onChanged} providerCanBeEmailed={emailReady} />
         </section>
         <section className="space-y-3" aria-label="Reach the provider">
           <h4 className={heading}>2 · Reach the provider</h4>
           <ContactNotice entry={entry} />
-          <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
-          <EmailInvite entry={entry} onChanged={onChanged} />
-          <LetterInvite entry={entry} onChanged={onChanged} />
-          <UnreachableBlock entry={entry} onChanged={onChanged} />
+          {emailReady ? (
+            <>
+              <EmailInvite entry={entry} onChanged={onChanged} />
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setMore((v) => !v)}
+                  aria-expanded={more}
+                  className="text-xs font-bold text-[#0E2F73] underline dark:text-blue-300"
+                >
+                  {more ? "Hide more options" : "More options"}
+                </button>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Look up the owner (uses RentCast requests), a posted letter, or telling the customer. Not needed while the
+                  provider can be emailed.
+                </p>
+              </div>
+              {more && (
+                <div className="space-y-3" aria-label="More options">
+                  <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
+                  <LetterInvite entry={entry} onChanged={onChanged} />
+                  <UnreachableBlock entry={entry} onChanged={onChanged} />
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <OwnerBlock entry={entry} info={info} status={status} looking={looking} onLookup={lookUp} />
+              <EmailInvite entry={entry} onChanged={onChanged} />
+              <LetterInvite entry={entry} onChanged={onChanged} />
+              <UnreachableBlock entry={entry} onChanged={onChanged} />
+            </>
+          )}
         </section>
       </div>
     </div>
@@ -837,7 +885,7 @@ export function ExternalInterestsManager() {
           </p>
           <p className="text-[11px] text-slate-500" aria-label="Owner lookup allowance">
             {info.enabled
-              ? `Opening a request is free. Looking up an owner uses 1 RentCast request. This month: ${info.used} of ${info.cap || "no limit"}.`
+              ? `Opening a request is free. Looking up an owner uses 1 RentCast request (only needed when nobody can be emailed; emailing the provider uses none). This month: ${info.used} of ${info.cap || "no limit"}.`
               : "Owner lookup is switched off, so opening a request will not look the owner up."}
           </p>
         </div>

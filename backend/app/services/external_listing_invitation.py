@@ -374,6 +374,8 @@ def public_view(db: Session, token: str) -> dict[str, Any]:
     row = _row_for(db, token)
     return {
         "status": "OPTED_OUT" if row.opted_out_at else "ACTIVE",
+        "responded": row.responded_at is not None,
+        "claimed": bool(row.listing_id),
         "area": row.area, "room_type": row.room_type, "rent_text": row.rent_text,
         "sender_entity": row.sender_entity or DEFAULT_ENTITY, "privacy_url": row.privacy_url or DEFAULT_PRIVACY_URL,
     }

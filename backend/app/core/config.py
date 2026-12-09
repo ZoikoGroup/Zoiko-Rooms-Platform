@@ -329,11 +329,11 @@ class Settings(BaseSettings):
     # (services/external_providers.py). A key only makes the adapter callable:
     # listings are fetched only when the source's Source Rights Registry row is
     # ACTIVE + legal/security approved and external.search_fallback is on.
-    # RentCast (US, source_id "rentcast"): free plan is 50 requests/month.
+    # RentCast (US, source_id "rentcast"): Foundation plan is 1,000 requests/month.
     rentcast_api_key: str = ""
-    # RentCast's Developer plan: 50 requests a month, then $0.20 per request. The app stops
-    # calling it at this many (a margin under 50 for manual checks). 0 = no cap.
-    rentcast_monthly_request_cap: int = 45
+    # RentCast's Foundation plan: 1,000 requests a month, then a per-request overage fee. The app stops
+    # calling it at this many (a margin under 1,000 for manual checks). 0 = no cap.
+    rentcast_monthly_request_cap: int = 950
     rentcast_api_url: str = "https://api.rentcast.io/v1/listings/rental/long-term"
     # True = never call RentCast; show the listings typed into rentcast_manual_file instead.
     rentcast_manual_mode: bool = False

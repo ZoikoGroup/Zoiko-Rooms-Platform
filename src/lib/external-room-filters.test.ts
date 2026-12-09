@@ -1,18 +1,20 @@
 import { describe, it, expect } from "vitest";
-import { filterExternalCards, hasExternalFilters, type ExternalFilterInput } from "@/lib/external-room-filters";
+import {
+  NO_EXTERNAL_FILTERS, externalPropertyTypes, externalStates, filterExternalCards, hasExternalFilters, type ExternalFilterInput,
+} from "@/lib/external-room-filters";
 import type { RoomCardData } from "@/components/user/ExternalRoomCard";
 
-const NONE: ExternalFilterInput = {
-  price: "all", priceCurrency: "USD", rates: null, roomType: "all", furnished: "all", availability: "all",
-  stayMonths: 0, bathrooms: [], amenities: [], accessibility: [], sortBy: "best",
-};
+const NONE: ExternalFilterInput = { ...NO_EXTERNAL_FILTERS, priceCurrency: "USD", rates: null };
+
+type Details = NonNullable<RoomCardData["roomDetails"]>;
+const details = (over: Partial<Details> = {}): Details => ({
+  bedrooms: 1, bathrooms: 1, squareFeet: 700, yearBuilt: null, daysOnMarket: 10, scope: "WHOLE_UNIT", photos: [], ...over,
+});
 
 function room(id: string, rent: number | null, over: Partial<RoomCardData> = {}): RoomCardData & { id: string } {
   return {
     id, locationCity: "Dallas", locationRegion: "TX", locationCountry: "US", rentMonthly: rent, rentIsFrom: false,
-    currency: "USD", roomType: "Apartment", availabilityText: null, freshness: null,
-    roomDetails: { bedrooms: 1, bathrooms: 1, squareFeet: 700, yearBuilt: null, daysOnMarket: 10, scope: "WHOLE_UNIT", photos: [] },
-    ...over,
+    currency: "USD", roomType: "Apartment", availabilityText: null, freshness: null, roomDetails: details(), ...over,
   };
 }
 
@@ -20,10 +22,11 @@ const ROOMS = [room("a", 2020), room("b", 953), room("c", 5064), room("d", 1418)
 const ids = (r: { cards: { id: string }[] }) => r.cards.map((c) => c.id);
 
 describe("filterExternalCards", () => {
-  it("with no filters returns every room, in the order the source gave them, and says nothing", () => {
+  it("with no filters returns every room, newest first by default, and says nothing", () => {
     const r = filterExternalCards(ROOMS, NONE);
-    expect(ids(r)).toEqual(["a", "b", "c", "d", "e"]);
-    expect(r).toMatchObject({ total: 5, applied: [], notApplied: [], hiddenByCurrency: 0 });
+    expect(ids(r)).toEqual(["a", "b", "c", "d", "e"]); // same age: the source's order is kept
+    expect(NONE.sortBy).toBe("newest");
+    expect(r).toMatchObject({ total: 5, applied: [], hiddenByCurrency: 0 });
     expect(hasExternalFilters(NONE)).toBe(false);
   });
 
@@ -37,8 +40,7 @@ describe("filterExternalCards", () => {
   it("compares a rupee limit with dollar rents at the indicative rate", () => {
     const rates = { USD: 1, INR: 0.012 }; // 1 INR = 0.012 USD
     const r = filterExternalCards(ROOMS, { ...NONE, price: "100000", priceCurrency: "INR", rates });
-    // 100,000 INR = 1,200 USD; only the 953 room fits.
-    expect(ids(r)).toEqual(["b"]);
+    expect(ids(r)).toEqual(["b"]); // 100,000 INR = 1,200 USD
   });
 
   it("leaves out, and counts, rooms it cannot compare because there is no exchange rate", () => {
@@ -54,30 +56,44 @@ describe("filterExternalCards", () => {
     expect(ids(filterExternalCards(withNone, { ...NONE, price: "1000" }))).toEqual(["y"]);
   });
 
-  it("matches a room type by the source's name or by what is being let", () => {
-    const set = [
-      room("apt", 1000, { roomType: "Apartment" }),
-      room("sf", 1000, { roomType: "Single Family" }),
-      room("pr", 1000, { roomType: "Apartment", roomDetails: { bedrooms: 1, bathrooms: 1, squareFeet: null, yearBuilt: null, daysOnMarket: null, scope: "ROOM", photos: [] } }),
-    ];
-    expect(ids(filterExternalCards(set, { ...NONE, roomType: "apartment" }))).toEqual(["apt", "pr"]);
-    expect(ids(filterExternalCards(set, { ...NONE, roomType: "Single family" }))).toEqual(["sf"]);
-    expect(ids(filterExternalCards(set, { ...NONE, roomType: "Private room" }))).toEqual(["pr"]);
-    expect(ids(filterExternalCards(set, { ...NONE, roomType: "Whole unit" }))).toEqual(["apt", "sf"]);
-    expect(filterExternalCards(set, { ...NONE, roomType: "Studio" }).cards).toEqual([]);
+  it("the 'above' price option shows only the dearer rooms", () => {
+    const r = filterExternalCards(ROOMS, { ...NONE, price: "above:2020" });
+    expect(ids(r)).toEqual(["c"]); // 2,020 itself is not "above"
+    expect(r.applied).toEqual(["Price above 2,020 USD"]);
   });
 
-  it("names the filters a source cannot answer and does not use them to remove rooms", () => {
-    const r = filterExternalCards(ROOMS, {
-      ...NONE, furnished: "yes", availability: "date", stayMonths: 6, bathrooms: ["Private"],
-      amenities: ["Wi-Fi"], accessibility: ["Lift access"], sortBy: "soon",
-    });
-    expect(ids(r)).toEqual(["a", "b", "c", "d", "e"]);
-    expect(r.applied).toEqual([]);
-    expect(r.notApplied).toEqual([
-      "Furnished", "Availability / move-in date", "Length of stay", "Bathroom (private or shared)", "Amenities",
-      "Accessibility", "Sort by soonest available",
-    ]);
+  it("matches a property type by the source's name, ignoring case and underscores", () => {
+    const set = [room("apt", 1000), room("sf", 1000, { roomType: "SINGLE_FAMILY" }), room("none", 1000, { roomType: null })];
+    expect(ids(filterExternalCards(set, { ...NONE, propertyType: "Apartment" }))).toEqual(["apt"]);
+    expect(ids(filterExternalCards(set, { ...NONE, propertyType: "single family" }))).toEqual(["sf"]);
+    expect(filterExternalCards(set, { ...NONE, propertyType: "Condo" }).cards).toEqual([]);
+  });
+
+  it("bedrooms and bathrooms mean 'at least', and a room that does not say is left out", () => {
+    const set = [
+      room("s", 1, { roomDetails: details({ bedrooms: 0, bathrooms: 1 }) }), // a studio
+      room("two", 1, { roomDetails: details({ bedrooms: 2, bathrooms: 1.5 }) }),
+      room("four", 1, { roomDetails: details({ bedrooms: 4, bathrooms: 3 }) }),
+      room("blank", 1, { roomDetails: details({ bedrooms: null, bathrooms: null }) }),
+      room("nodetails", 1, { roomDetails: null }),
+    ];
+    expect(ids(filterExternalCards(set, { ...NONE, bedrooms: "2" }))).toEqual(["two", "four"]);
+    expect(ids(filterExternalCards(set, { ...NONE, bedrooms: "4" }))).toEqual(["four"]);
+    expect(ids(filterExternalCards(set, { ...NONE, bathrooms: "2" }))).toEqual(["four"]); // 1.5 baths is under 2
+    expect(filterExternalCards(set, { ...NONE, bedrooms: "2" }).applied).toEqual(["2+ bedrooms"]);
+    expect(filterExternalCards(set, { ...NONE, bedrooms: "1" }).applied).toEqual(["1+ bedroom"]);
+  });
+
+  it("size is a minimum in square feet, and days listed is a maximum", () => {
+    const set = [
+      room("small", 1, { roomDetails: details({ squareFeet: 450, daysOnMarket: 3 }) }),
+      room("big", 1, { roomDetails: details({ squareFeet: 1800, daysOnMarket: 45 }) }),
+      room("unknown", 1, { roomDetails: details({ squareFeet: null, daysOnMarket: null }) }),
+    ];
+    expect(ids(filterExternalCards(set, { ...NONE, minSize: "1000" }))).toEqual(["big"]);
+    expect(ids(filterExternalCards(set, { ...NONE, listed: "7" }))).toEqual(["small"]);
+    expect(ids(filterExternalCards(set, { ...NONE, listed: "60" }))).toEqual(["small", "big"]);
+    expect(filterExternalCards(set, { ...NONE, minSize: "1000", listed: "60" }).applied).toEqual(["1,000+ sq ft", "Listed within 60 days"]);
   });
 
   it("sorts by rent low-to-high or high-to-low, with an unknown rent always last", () => {
@@ -86,34 +102,55 @@ describe("filterExternalCards", () => {
     expect(ids(filterExternalCards(set, { ...NONE, sortBy: "phigh" }))).toEqual(["c", "a", "e", "d", "b", "n"]);
   });
 
-  it("combines price, type and sort, and does not change the rooms it was given", () => {
+  it("by default lists the most recently listed rooms first and the older ones after, day by day", () => {
+    const set = [45, 3, 88, 20, 3].map((d, i) => room(`r${i}`, 1, { roomDetails: details({ daysOnMarket: d }) }));
+    expect(ids(filterExternalCards(set, NONE))).toEqual(["r1", "r4", "r3", "r0", "r2"]);
+    expect(filterExternalCards(set, NONE).total).toBe(5); // nothing is hidden
+  });
+
+  it("sorts newest first by days listed, with an advert of unknown age last", () => {
+    const set = [
+      room("old", 1, { roomDetails: details({ daysOnMarket: 50 }) }),
+      room("unknown", 1, { roomDetails: null }),
+      room("new", 1, { roomDetails: details({ daysOnMarket: 2 }) }),
+    ];
+    expect(ids(filterExternalCards(set, { ...NONE, sortBy: "newest" }))).toEqual(["new", "old", "unknown"]);
+  });
+
+  it("combines filters, and does not change the rooms it was given", () => {
     const input = [...ROOMS];
-    const r = filterExternalCards(input, { ...NONE, price: "2100", roomType: "Apartment", sortBy: "plow" });
+    const r = filterExternalCards(input, { ...NONE, price: "2100", propertyType: "Apartment", bedrooms: "1", sortBy: "plow" });
     expect(ids(r)).toEqual(["b", "d", "e", "a"]);
-    expect(r.applied).toEqual(["Price up to 2,100 USD", "Room type: Apartment"]);
+    expect(r.applied).toEqual(["Price up to 2,100 USD", "Type: Apartment", "1+ bedroom"]);
     expect(input.map((c) => c.id)).toEqual(["a", "b", "c", "d", "e"]);
     expect(hasExternalFilters({ ...NONE, price: "2100" })).toBe(true);
+    expect(hasExternalFilters({ ...NONE, sortBy: "plow" })).toBe(true);
+    expect(hasExternalFilters({ ...NONE, sortBy: "newest" })).toBe(false); // the default sort is not a filter
   });
 });
 
-describe("the last price option: above the highest step", () => {
-  it("shows the dearer rooms, so no room is out of reach of the filter", () => {
-    const r = filterExternalCards(ROOMS, { ...NONE, price: "above:2020" });
-    expect(ids(r)).toEqual(["c"]); // only the 5,064 room is above 2,020 (2,020 itself is not "above")
-    expect(r.applied).toEqual(["Price above 2,020 USD"]);
+describe("externalPropertyTypes", () => {
+  it("lists each type the source returned once, humanised and sorted", () => {
+    const cards = [{ roomType: "Single Family" }, { roomType: "APARTMENT" }, { roomType: "single family" }, { roomType: null }];
+    expect(externalPropertyTypes(cards)).toEqual(["APARTMENT", "Single Family"]);
+  });
+});
+
+describe("the states in the rooms (a city name is not unique: Palmer is in AK, MA and TX)", () => {
+  const set = [
+    room("ak1", 1, { locationRegion: "AK" }), room("ma", 1, { locationRegion: "MA" }),
+    room("ak2", 1, { locationRegion: "ak" }), room("tx", 1, { locationRegion: "TX" }), room("none", 1, { locationRegion: null }),
+  ];
+
+  it("the State filter keeps only rooms in the chosen state, ignoring case, and says so", () => {
+    const r = filterExternalCards(set, { ...NONE, state: "AK" });
+    expect(ids(r)).toEqual(["ak1", "ak2"]);
+    expect(r.applied).toEqual(["State: AK"]);
+    expect(hasExternalFilters({ ...NONE, state: "AK" })).toBe(true);
   });
 
-  it("compares a rupee 'above' limit with dollar rents at the indicative rate", () => {
-    const rates = { USD: 1, INR: 0.012 };
-    const r = filterExternalCards(ROOMS, { ...NONE, price: "above:100000", priceCurrency: "INR", rates });
-    // 100,000 INR = 1,200 USD: rooms dearer than that.
-    expect(ids(r)).toEqual(["a", "c", "d", "e"]);
-  });
-
-  it("leaves out, and counts, rooms it cannot compare for lack of a rate", () => {
-    const mixed = [room("gbp", 700, { currency: "GBP" }), room("usd", 900)];
-    const r = filterExternalCards(mixed, { ...NONE, price: "above:500", rates: { USD: 1 } });
-    expect(ids(r)).toEqual(["usd"]);
-    expect(r.hiddenByCurrency).toBe(1);
+  it("lists each state once, sorted, and none for a room that gives no state", () => {
+    expect(externalStates(set)).toEqual(["AK", "MA", "TX"]);
+    expect(externalStates([{ locationRegion: null }])).toEqual([]);
   });
 });

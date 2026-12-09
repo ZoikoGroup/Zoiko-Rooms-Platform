@@ -10,13 +10,14 @@ vi.mock("@/lib/external-rooms-admin", async (orig) => ({
   ...(await orig<typeof import("@/lib/external-rooms-admin")>()),
   getInvitation: vi.fn(),
   optOutOfInvitations: vi.fn(),
+  respondToInvitation: vi.fn(),
 }));
 
-import { getInvitation, optOutOfInvitations, type InvitationView } from "@/lib/external-rooms-admin";
+import { getInvitation, optOutOfInvitations, respondToInvitation, type InvitationView } from "@/lib/external-rooms-admin";
 
 const VIEW: InvitationView = {
   status: "ACTIVE", area: "Dallas, TX", roomType: "Apartment", rentText: "USD 2,020 / month",
-  senderEntity: "Zoiko Realty Group Inc.", privacyUrl: "https://www.zoikorooms.com/privacy",
+  senderEntity: "Zoiko Realty Group Inc.", privacyUrl: "https://www.zoikorooms.com/privacy", responded: false, claimed: false,
 };
 
 async function show(params: { token?: string; action?: string }) {
@@ -40,8 +41,33 @@ describe("ProviderInvitePage", () => {
     expect(screen.getByText(/Zoiko Realty Group Inc\./)).toBeInTheDocument();
     expect(screen.getByText(/no rental commission and does not collect rent/i)).toBeInTheDocument();
     expect(screen.getByText(/creating an account is not verification/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Create a host account" })).toHaveAttribute("href", "/account/register?next=/account/host");
+    expect(screen.getByRole("button", { name: /yes, i'd like to list this room/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /create a host account/i })).toBeNull(); // not until they have said yes
     expect(screen.queryByText(/property verified|approved by zoiko|partnered/i)).toBeNull();
+  });
+
+  it("saying yes records the reply once and then points to sign in or create an account, landing on the claim page", async () => {
+    vi.mocked(getInvitation).mockResolvedValue(VIEW);
+    vi.mocked(respondToInvitation).mockResolvedValue({ ...VIEW, responded: true });
+    await show({ token: "t.k" });
+    const button = await screen.findByRole("button", { name: /yes, i'd like to list this room/i });
+    expect(respondToInvitation).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(respondToInvitation).toHaveBeenCalledWith("t.k");
+    expect(await screen.findByText(/we've noted that you'd like to list this room/i)).toBeInTheDocument();
+    const next = encodeURIComponent("/account/claim-invitation?token=t.k");
+    expect(screen.getByRole("link", { name: /sign in to start my listing/i })).toHaveAttribute("href", `/account/login?next=${next}`);
+    expect(screen.getByRole("link", { name: /create a host account/i })).toHaveAttribute("href", `/account/register?next=${next}`);
+    expect(screen.queryByRole("button", { name: /yes, i'd like to list this room/i })).toBeNull();
+  });
+
+  it("a provider who already said yes sees the next step straight away", async () => {
+    vi.mocked(getInvitation).mockResolvedValue({ ...VIEW, responded: true });
+    await show({ token: "t.k" });
+    expect(await screen.findByRole("link", { name: /sign in to start my listing/i })).toBeInTheDocument();
+    expect(respondToInvitation).not.toHaveBeenCalled();
   });
 
   it("opting out needs a deliberate click and then confirms", async () => {

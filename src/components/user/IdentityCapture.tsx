@@ -52,7 +52,8 @@ export function IdentityCapture({ session: initial, pack, onSubmitted, onExit }:
   function keep(kind: "document" | "selfie", photo: Blob) {
     setPhotos((current) => ({ ...current, [kind]: photo }));
     setPreview(kind, photo);
-    setPhase(kind === "document" ? "selfie" : "review");
+    // Retaking one photo from the review screen goes straight back to it; only a first document photo leads on to the selfie (BUG-028).
+    setPhase(kind === "document" && !photos.selfie ? "selfie" : "review");
   }
 
   async function submit() {

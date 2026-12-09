@@ -7,7 +7,7 @@ import { Logo } from "@/components/ui/Logo";
 import { Button } from "@/components/ui/Button";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { errorMessage } from "@/lib/user-api";
-import { getInvitation, optOutOfInvitations, type InvitationView } from "@/lib/external-rooms-admin";
+import { getInvitation, optOutOfInvitations, respondToInvitation, type InvitationView } from "@/lib/external-rooms-admin";
 
 /** The provider's side of Zoiko Rooms' "list your room" invitation email. No account is needed to read it or to
  *  opt out. The page shows only the area, room type and advertised rent from the email (never an address) and
@@ -40,7 +40,22 @@ export default function ProviderInvitePage({ searchParams }: { searchParams: Pro
     }
   }
 
+  async function respond() {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    try {
+      setView(await respondToInvitation(token));
+    } catch (err) {
+      setError(errorMessage(err, "Something went wrong. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const optedOut = view?.status === "OPTED_OUT";
+  // After the provider says yes they sign in (or create an account) and land on the page that starts the draft listing.
+  const claimPath = `/account/claim-invitation?token=${encodeURIComponent(token ?? "")}`;
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-10 dark:bg-slate-950">
       <div className="mx-auto max-w-lg space-y-6">
@@ -114,12 +129,41 @@ export default function ProviderInvitePage({ searchParams }: { searchParams: Pro
                         authority checks. You pay only the applicable Listing Fee. Zoiko Rooms charges no rental
                         commission and does not collect rent.
                       </p>
-                      <Link
-                        href="/account/register?next=/account/host"
-                        className="mt-3 inline-flex rounded-xl bg-primary-700 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-800"
-                      >
-                        Create a host account
-                      </Link>
+                      {error && (
+                        <p className="mt-2 text-sm text-accent-700" role="alert">
+                          {error}
+                        </p>
+                      )}
+                      {view.responded ? (
+                        <div className="mt-3 space-y-2">
+                          <p className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300" role="status">
+                            <BadgeCheck className="h-4 w-4" aria-hidden="true" /> Thank you. We&apos;ve noted that you&apos;d
+                            like to list this room.
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Next, sign in or create a host account to start your listing. Nothing is published until you
+                            complete the checks.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Link
+                              href={`/account/login?next=${encodeURIComponent(claimPath)}`}
+                              className="inline-flex rounded-xl bg-primary-700 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-800"
+                            >
+                              Sign in to start my listing
+                            </Link>
+                            <Link
+                              href={`/account/register?next=${encodeURIComponent(claimPath)}`}
+                              className="text-sm font-semibold text-primary-800 underline dark:text-blue-300"
+                            >
+                              Create a host account
+                            </Link>
+                          </div>
+                        </div>
+                      ) : (
+                        <Button className="mt-3" disabled={busy} onClick={respond}>
+                          Yes, I&apos;d like to list this room
+                        </Button>
+                      )}
                     </div>
                     <p className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
                       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />

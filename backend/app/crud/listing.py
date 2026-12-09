@@ -610,6 +610,17 @@ def resume_listing(db: Session, listing: Listing) -> Listing:
     return listing
 
 
+def _tell_interested_customers_live(db: Session, listing: Listing) -> None:
+    """A listing that was started from a provider invitation: tell the customers who were interested in that room that it
+    is live. Best effort and never raises, so publishing never depends on a notice."""
+    try:
+        from app.services.external_interest_watch import on_listing_live
+
+        on_listing_live(db, listing)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def withdraw_listing(db: Session, listing: Listing) -> Listing:
     """Rule 5/Section 8: 'Unpublish voluntarily -- Conditional... Removes new-
     marketplace visibility but cannot cancel confirmed commitments.' Same
@@ -919,6 +930,7 @@ def _auto_approve_and_publish_low_risk_market(db: Session, listing: Listing) -> 
         listing.published_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(listing)
+    _tell_interested_customers_live(db, listing)
 
     log_audit_event(
         db, None, "listing.approve", "listing", listing.id, reason="all_verifications_passed",
@@ -1111,6 +1123,7 @@ def publish_listing(db: Session, listing: Listing, admin: AdminUser) -> Listing:
         listing.published_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(listing)
+    _tell_interested_customers_live(db, listing)
 
     user = get_user_by_party_id(db, listing.party_id)
     if user:
