@@ -55,6 +55,7 @@ import type {
   HostRentalStatus,
   RentalTransactionRecord,
 } from "@/lib/types";
+import { PageTitle } from "@/components/app/ui";
 
 const STATUS_CONFIG: Record<HostRentalStatus, { label: string; cls: string }> = {
   pending: { label: "Agreement pending", cls: "bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/30 dark:text-violet-300 dark:border-violet-900" },
@@ -449,10 +450,12 @@ export function HostingRentalRecordsManager() {
 
       <section className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600 dark:text-primary-400">Host workspace</span>
-          <h1 className="mt-1 font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">
-            Rental Records
-          </h1>
+          <PageTitle
+            eyebrow="Host workspace"
+            eyebrowClassName="text-[11px] font-bold uppercase tracking-wider text-primary-600 dark:text-primary-400"
+            title="Rental Records"
+            className="mt-1 font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white"
+          />
           <p className="mt-1 max-w-2xl text-sm text-neutral-600 dark:text-neutral-300">
             Every rental on your properties, from signed agreement to move-out — agreements, notices, payments and history.
           </p>

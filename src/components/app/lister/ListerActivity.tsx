@@ -25,7 +25,7 @@ export function ListerActivity() {
   const attention = data ? data.listings.filter(needsVerificationAttention) : [];
 
   return (
-    <AppScreen title="Activity" subtitle="Applications, messages and requests on your listings.">
+    <AppScreen title="Activity" back subtitle="Applications, messages and requests on your listings.">
       <PillTabs
         tabs={[
           { key: "all", label: "All" },

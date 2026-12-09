@@ -70,13 +70,47 @@ export function AppHeader({
 }) {
   return (
     <header className="px-4 pt-3 pb-4">
-      <div className="flex min-h-10 items-center justify-between gap-2">
-        {back ? <BackButton to={typeof back === "string" ? back : undefined} /> : <span />}
-        <div className="flex items-center gap-1">{action}</div>
+      {/* "< Title" on one line: Back, the title beside it, the screen's own buttons on the right. */}
+      <div className="flex min-h-11 items-center gap-3">
+        {back && <BackButton to={typeof back === "string" ? back : undefined} />}
+        {title ? (
+          <h1 className="min-w-0 flex-1 truncate font-heading text-2xl font-bold leading-tight text-primary-700 dark:text-white">{title}</h1>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {action && <div className="flex shrink-0 items-center gap-1">{action}</div>}
       </div>
-      {title && <h1 className="mt-1 font-heading text-2xl font-bold leading-tight text-primary-700 dark:text-white">{title}</h1>}
-      {subtitle && <p className="mt-1 text-sm leading-relaxed text-slate-500 dark:text-slate-400">{subtitle}</p>}
+      {subtitle && <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">{subtitle}</p>}
     </header>
+  );
+}
+
+/**
+ * The title of a website page shown in the app. App view (phones, Android app): "< Title"
+ * on one line like every app screen (AppHeader). Desktop: the page's own eyebrow and title
+ * styles, unchanged. Picked with CSS (html[data-appview], set before first paint).
+ */
+export function PageTitle({
+  title,
+  eyebrow,
+  eyebrowClassName,
+  className,
+}: {
+  title: React.ReactNode;
+  eyebrow?: React.ReactNode;
+  eyebrowClassName?: string;
+  className?: string;
+}) {
+  return (
+    <>
+      {eyebrow && <div className={cn(eyebrowClassName, "zr-desktop-only")}>{eyebrow}</div>}
+      <div className="flex items-center gap-3">
+        <span className="zr-app-only">
+          <BackButton />
+        </span>
+        <h1 className={cn(className, "zr-page-title")}>{title}</h1>
+      </div>
+    </>
   );
 }
 
@@ -87,9 +121,9 @@ export function BackButton({ to }: { to?: string }) {
       type="button"
       aria-label="Back"
       onClick={() => (to ? router.push(to) : window.history.length > 1 ? router.back() : router.push("/account"))}
-      className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full text-primary-700 hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-slate-900 shadow-[0_2px_10px_rgba(15,23,42,0.14)] ring-1 ring-black/[0.03] transition active:scale-95 active:bg-slate-50 dark:bg-slate-800 dark:text-white dark:ring-white/10"
     >
-      <ChevronLeft className="h-6 w-6" />
+      <ChevronLeft className="h-6 w-6" strokeWidth={2.25} />
     </button>
   );
 }

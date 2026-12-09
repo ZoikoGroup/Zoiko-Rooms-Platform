@@ -554,3 +554,23 @@ html[data-appview] main:not(:has(.app-screen)) {
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-up { animation: none; }
 }
+
+/* Website pages inside the app: "< Title" in the app style (PageTitle in components/app/ui). */
+html:not([data-appview]) .zr-app-only {
+  display: none;
+}
+html[data-appview] .zr-desktop-only {
+  display: none;
+}
+html[data-appview] .zr-page-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: normal;
+  color: var(--color-primary-700);
+}
+html[data-appview][data-theme="dark"] .zr-page-title {
+  color: #fff;
+}

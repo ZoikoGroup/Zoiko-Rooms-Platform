@@ -37,6 +37,7 @@ import {
 import { listHostedProperties } from "@/lib/user-api";
 import { Property } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
+import { PageTitle } from "@/components/app/ui";
 
 type TabKey = "OVERVIEW" | "IDENTITY" | "PROPERTIES" | "AUTHORITY" | "ACTIVITY";
 
@@ -348,12 +349,12 @@ export function HostingVerificationManager() {
       {/* 1. Page Header matching Figma Frame */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
         <div className="space-y-1.5 max-w-3xl">
-          <p className="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading">
-            Host workspace
-          </p>
-          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0C2B4E] dark:text-white leading-tight font-heading">
-            Verification
-          </h1>
+          <PageTitle
+            eyebrow="Host workspace"
+            eyebrowClassName="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading"
+            title="Verification"
+            className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0C2B4E] dark:text-white leading-tight font-heading"
+          />
           <p className="text-xs sm:text-sm md:text-base text-slate-500 dark:text-slate-400 font-normal leading-relaxed">
             Manage identity, property and authority verification required to list, manage and receive payments for your properties.
           </p>
