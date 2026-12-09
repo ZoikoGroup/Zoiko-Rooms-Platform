@@ -41,6 +41,7 @@ function ListingsList() {
   return (
     <AppScreen
       title="Listings"
+      back
       subtitle="Your rooms and where each one is up to."
       action={
         <IconButton label="Manage listings" href="/account/host/listings/manage">

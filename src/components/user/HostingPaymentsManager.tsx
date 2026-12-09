@@ -42,6 +42,7 @@ import { useUserSession } from "@/components/user/UserSessionContext";
 import { InstructionsManager } from "@/components/user/RecipientRentalPaymentsManager";
 import { paymentMethodDisplay } from "@/components/user/payment-methods/PaymentMethodFields";
 import { resolveBankFieldSchema } from "@/lib/bankFieldSchemas";
+import { PageTitle } from "@/components/app/ui";
 
 /** Format short due date like "Nov 1", "Nov 15", "Oct 15" */
 function formatShortDueDate(dateStr?: string | null): string {
@@ -369,12 +370,12 @@ export function HostingPaymentsManager() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
           {/* Strict requirement: Named "HOST WORKSPACE" in red, not renter */}
-          <div className="text-xs font-bold text-[#D80B0B] uppercase tracking-wider">
-            HOST WORKSPACE
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white tracking-tight mt-0.5">
-            Payments
-          </h1>
+          <PageTitle
+            eyebrow="HOST WORKSPACE"
+            eyebrowClassName="text-xs font-bold text-[#D80B0B] uppercase tracking-wider"
+            title="Payments"
+            className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white tracking-tight mt-0.5"
+          />
           <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-3xl leading-relaxed">
             Track rent and deposits for your properties, manage tenant payment methods, review payment declarations, and confirm receipts.
           </p>

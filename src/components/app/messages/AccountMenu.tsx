@@ -48,7 +48,7 @@ export function AccountMenu() {
   const showPhoto = !!user?.hasAvatar && !photoFailed;
 
   return (
-    <AppScreen title="Account">
+    <AppScreen title="Account" back>
       <AppCard href="/account/profile" className="flex items-center gap-3">
         {showPhoto ? (
           // eslint-disable-next-line @next/next/no-img-element -- the photo comes from the API host with the session cookie
