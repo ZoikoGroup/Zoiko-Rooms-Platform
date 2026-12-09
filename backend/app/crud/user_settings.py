@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core import file_store
 from app.core.config import settings
 from app.core.no_password import require_password
-from app.core.security import verify_password
+from app.core.security import hash_password, verify_password
 from app.crud.guest import get_guest_for_user
 from app.crud.user import get_user_by_email
 from app.models.leasing import Agreement, Application, Offer
@@ -319,11 +319,94 @@ def close_account(db: Session, user: UserAccount, password: str, reason: str) ->
     db.commit()
 
 
+# --- Deletion ----------------------------------------------------------------
+
+# What deleting keeps, and why -- returned to the person and shown in the apps.
+RETAINED_AFTER_DELETION = [
+    "Tenancy agreements, rent and deposit records and dispute records, without your name, email or phone, "
+    "for as long as the law requires",
+    "Help requests you sent to support, linked only to your closed account",
+    "Messages in rental conversations, which the other person also holds",
+    "Properties and room listings you created, which stay unpublished",
+    "Security and audit logs, which hold no identity documents",
+]
+
+
+def delete_account(db: Session, user: UserAccount, password: str, reason: str) -> dict:
+    """Self-service account deletion (App Store / Google Play requirement).
+
+    Same checks as closing (password, nothing in progress), then erases what identifies
+    the person: identity evidence and verified name, profile photo, contact details,
+    preferences, notifications, saved rooms, push devices and room alerts. Records other
+    people or the law depend on (agreements, rent records, disputes) are kept, attached to
+    an anonymous placeholder. The account can never sign in again."""
+    from app.models.notification_preference import NotificationPreference
+    from app.models.push_device import PushDevice
+    from app.models.room_alert import RoomAlert
+    from app.models.saved_listing import SavedListing
+    from app.services.identity.service import erase_identity_for_party
+
+    if not verify_password(password, user.hashed_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password is incorrect")
+    blockers = closure_blockers(db, user)
+    if blockers:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"message": "Resolve these before deleting your account", "reasons": [f"{b['label']} ({b['count']})" for b in blockers]},
+        )
+
+    now = datetime.now(timezone.utc)
+    original_email = user.email
+    if user.party_id:
+        erase_identity_for_party(db, user.party_id, actor_kind="user", actor_id=str(user.id))
+    if user.avatar_ref:
+        try:
+            file_store.delete(db, AVATAR_CATEGORY, user.avatar_ref)
+        except Exception:  # a missing file must not block deletion
+            pass
+
+    for model, column in (
+        (UserPreference, UserPreference.user_id), (EmailChangeRequest, EmailChangeRequest.user_id),
+        (SavedListing, SavedListing.user_id), (PushDevice, PushDevice.user_id),
+    ):
+        db.query(model).filter(column == user.id).delete(synchronize_session=False)
+    db.query(NotificationPreference).filter(NotificationPreference.recipient_key == f"user:{user.id}").delete(synchronize_session=False)
+    db.query(Notification).filter(Notification.recipient_user_id == user.id).delete(synchronize_session=False)
+    db.query(RoomAlert).filter(func.lower(RoomAlert.email) == original_email.lower()).delete(synchronize_session=False)
+
+    guest = get_guest_for_user(db, user)
+    if guest is not None:
+        guest.name, guest.email, guest.phone = "Deleted user", f"deleted-guest-{guest.id}@deleted.invalid", ""
+        guest.avatar, guest.location = "", ""
+
+    user.email = f"deleted-{user.id}-{secrets.token_hex(4)}@deleted.invalid"
+    user.full_name = "Deleted user"
+    user.phone = ""
+    user.hashed_password = hash_password(secrets.token_urlsafe(32))  # random and discarded: nothing can match
+    user.avatar_ref = None
+    user.email_verified = False
+    user.is_active = False
+    user.closed_at = user.closed_at or now
+    user.deleted_at = now
+    user.closure_reason = reason.strip()[:500]
+    user.sessions_revoked_at = now.replace(microsecond=0)
+    user.updated_at = now
+    db.commit()
+    return {"ok": True, "retained": RETAINED_AFTER_DELETION}
+
+
 # --- Data export -------------------------------------------------------------
 
 
 def _iso(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _saved_rooms_export(db: Session, user: UserAccount) -> list[dict]:
+    from app.models.saved_listing import SavedListing
+
+    rows = db.scalars(select(SavedListing).where(SavedListing.user_id == user.id).order_by(SavedListing.created_at)).all()
+    return [{"listingId": r.listing_id, "savedAt": _iso(r.created_at)} for r in rows]
 
 
 def build_data_export(db: Session, user: UserAccount) -> dict:
@@ -348,6 +431,7 @@ def build_data_export(db: Session, user: UserAccount) -> dict:
         "asRenter": {"applications": [], "tenancies": [], "rentObligations": []},
         "asHost": {"properties": [], "listings": []},
         "supportTickets": [],
+        "savedRooms": _saved_rooms_export(db, user),
         "notifications": [],
     }
     if guest is not None:

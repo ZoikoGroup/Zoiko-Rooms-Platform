@@ -13,6 +13,7 @@ import {
   type ReportReason,
   type RenterRequestView,
 } from "@/lib/external-search";
+import { PageTitle } from "@/components/app/ui";
 
 const RESPONSE_TEXT: Record<string, string> = {
   AWAITING_RESPONSE: "We're checking this room with the advertiser",
@@ -41,7 +42,7 @@ export default function RoomRequestsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div>
-        <h1 className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white">Room requests</h1>
+        <PageTitle title="Room requests" className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white" />
         <p className="text-sm text-slate-500">Rooms from outside Zoiko Rooms that you asked us to enquire about.</p>
       </div>
       {error && <p className="text-sm text-accent-700" role="alert">{error}</p>}

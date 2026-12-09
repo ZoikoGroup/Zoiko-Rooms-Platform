@@ -117,7 +117,7 @@ export function PhoneInputWithCountry({
     <div className={`space-y-1.5 ${className}`} ref={containerRef}>
       {label && (
         <div className="flex items-center justify-between">
-          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
             {label}
           </label>
           <span className="text-[11px] text-slate-400 font-normal">

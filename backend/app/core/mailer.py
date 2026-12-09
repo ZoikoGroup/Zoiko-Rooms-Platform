@@ -37,6 +37,9 @@ SMTP_TIMEOUT_SECONDS = 30
 SMTP_ATTEMPTS = 3
 SMTP_RETRY_DELAY_SECONDS = 1.0
 
+# Logged once per process so a local run makes it obvious that mail is not sent.
+_warned_file_provider = False
+
 
 # ---------------------------------------------------------------- delivery
 
@@ -154,6 +157,14 @@ def deliver(to_email: str, message: Message) -> bool:
         headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
 
     if settings.email_provider != "smtp":
+        global _warned_file_provider
+        if not _warned_file_provider:
+            _warned_file_provider = True
+            logger.warning(
+                "mailer: EMAIL_PROVIDER=%s -- emails are written to %s/ and NOT sent to users. "
+                "Set EMAIL_PROVIDER=smtp (with SMTP_*) to deliver real email.",
+                settings.email_provider, DEV_MAIL_OUTBOX_DIR,
+            )
         try:
             _write_to_dev_outbox(to_email, subject, text_body, html_body)
         except Exception as exc:

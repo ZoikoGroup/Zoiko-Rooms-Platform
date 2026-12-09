@@ -12,6 +12,8 @@ const PUBLIC_ACCOUNT_PATHS = [
   "/account/confirm-email",
   // ZR-AUTHORITY-002: owners / landlords confirm without an account.
   "/account/authority-confirmation",
+  // First-run Welcome / Onboarding / Role selection in the app (client design 1-3).
+  "/account/welcome",
 ];
 
 // Local dev only: when two `next dev` instances run on separate ports (one for
@@ -40,7 +42,11 @@ export function proxy(request: NextRequest) {
       return NextResponse.next();
     }
     if (!request.cookies.get(USER_AUTH_COOKIE)) {
-      return NextResponse.redirect(new URL("/account/login", request.url));
+      // Keep where the person was going (path and query), so sign-in returns there
+      // (Capacitor guide 8.4/8.6: protected app links, "Apply to rent" from a public room).
+      const login = new URL("/account/login", request.url);
+      if (pathname !== "/account") login.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
+      return NextResponse.redirect(login);
     }
     return NextResponse.next();
   }

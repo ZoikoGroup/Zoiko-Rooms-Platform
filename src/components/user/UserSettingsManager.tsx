@@ -7,6 +7,8 @@ import {
   Bell,
   Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Eye,
   EyeOff,
@@ -34,6 +36,7 @@ import {
 } from "@/lib/notifications";
 import {
   closeAccount,
+  deleteAccount,
   dataExportUrl,
   errorMessage,
   getAccountClosureCheck,
@@ -54,14 +57,16 @@ import { applyUserPreferences } from "@/lib/display-preferences";
 export type SettingsSection = "profile" | "security" | "notifications" | "preferences" | "privacy" | "account";
 export type UserRoleMode = "host" | "renter";
 
-const SECTIONS: Array<{ id: SettingsSection; label: string; icon: typeof User }> = [
-  { id: "profile", label: "Profile", icon: User },
-  { id: "security", label: "Sign-in & security", icon: Shield },
-  { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "preferences", label: "Preferences", icon: SlidersHorizontal },
-  { id: "privacy", label: "Privacy & data", icon: Lock },
-  { id: "account", label: "Account", icon: Settings },
+const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string; icon: typeof User }> = [
+  { id: "profile", label: "Profile", hint: "Name, phone, photo and email", icon: User },
+  { id: "security", label: "Sign-in & security", hint: "Password and signed-in devices", icon: Shield },
+  { id: "notifications", label: "Notifications", hint: "Choose what we tell you about", icon: Bell },
+  { id: "preferences", label: "Preferences", hint: "Theme, language and display", icon: SlidersHorizontal },
+  { id: "privacy", label: "Privacy & data", hint: "Download or manage your data", icon: Lock },
+  { id: "account", label: "Account", hint: "Sign out or close your account", icon: Settings },
 ];
+
+const isSection = (v: string): v is SettingsSection => SECTIONS.some((s) => s.id === v);
 
 // Categories a user can switch off; the rest are always delivered.
 const OPTABLE: Array<{ key: NotificationCategory; title: string; description: string }> = [
@@ -126,8 +131,14 @@ function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onCh
 
 export function UserSettingsManager({
   defaultSection = "profile",
+  startWithList = true,
 }: {
   defaultSection?: SettingsSection;
+  /**
+   * Phones show the sections as a list first and open one when it is tapped. False opens
+   * `defaultSection` straight away (the Profile page). Wide screens always show both.
+   */
+  startWithList?: boolean;
   /** Kept for the host settings route; the sections are the same for both. */
   initialRole?: UserRoleMode;
 }) {
@@ -135,6 +146,54 @@ export function UserSettingsManager({
   const { user, identityVerified, refreshUser } = useUserSession();
   const { toast, showToast } = useToast();
   const [section, setSection] = useState<SettingsSection>(defaultSection);
+  // Phones: true while one section is open, false while the list of sections shows.
+  const [sectionOpen, setSectionOpen] = useState(!startWithList);
+
+  // A section opened from the list is a history entry (#notifications), so the phone's
+  // Back button returns to the list. A link with a #section opens that section.
+  useEffect(() => {
+    if (!startWithList) return;
+    function sync() {
+      const hash = window.location.hash.slice(1);
+      if (isSection(hash)) {
+        setSection(hash);
+        setSectionOpen(true);
+      } else {
+        setSectionOpen(false);
+      }
+    }
+    sync();
+    window.addEventListener("popstate", sync);
+    window.addEventListener("hashchange", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener("hashchange", sync);
+    };
+  }, [startWithList]);
+
+  function openSection(id: SettingsSection) {
+    setSection(id);
+    setSectionOpen(true);
+    if (startWithList && window.location.hash !== `#${id}`) {
+      window.history.pushState(window.history.state, "", `#${id}`);
+    }
+    window.scrollTo({ top: 0 });
+  }
+
+  // The header's Back arrow: on a phone with a section open from the list, back to the
+  // list; otherwise leave Settings for the page before (the Account menu when opened directly).
+  function leaveSettings() {
+    const phone = !window.matchMedia("(min-width: 1024px)").matches;
+    if (startWithList && sectionOpen && phone) return backToList();
+    const before = startWithList && window.location.hash ? 2 : 1;
+    if (window.history.length > before) window.history.go(-before);
+    else router.push("/account/menu");
+  }
+
+  function backToList() {
+    if (window.location.hash) window.history.back();
+    else setSectionOpen(false);
+  }
 
   // Profile
   const [displayName, setDisplayName] = useState(user?.fullName ?? "");
@@ -153,7 +212,7 @@ export function UserSettingsManager({
   const [savingPrefs, setSavingPrefs] = useState(false);
 
   // Modals
-  const [modal, setModal] = useState<null | "email" | "password" | "close">(null);
+  const [modal, setModal] = useState<null | "email" | "password" | "close" | "delete">(null);
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -168,6 +227,7 @@ export function UserSettingsManager({
   const [showClosePassword, setShowClosePassword] = useState(false);
   const [closePassword, setClosePassword] = useState("");
   const [closeReason, setCloseReason] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState("");
 
   useEffect(() => {
     if (user) {
@@ -212,6 +272,7 @@ export function UserSettingsManager({
     setConfirmPassword("");
     setClosePassword("");
     setCloseReason("");
+    setDeleteConfirm("");
     setModal(m);
   }
 
@@ -352,9 +413,22 @@ export function UserSettingsManager({
     setModalError("");
     try {
       await closeAccount(closePassword, closeReason.trim());
-      router.replace("/login");
+      router.replace("/account/login");
     } catch (err) {
       setModalError(errorMessage(err, "Could not close your account"));
+      setBusy(false);
+    }
+  }
+
+  async function submitDelete(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setModalError("");
+    try {
+      await deleteAccount(closePassword, closeReason.trim());
+      router.replace("/account/login");
+    } catch (err) {
+      setModalError(errorMessage(err, "Could not delete your account"));
       setBusy(false);
     }
   }
@@ -365,9 +439,27 @@ export function UserSettingsManager({
     <div className="space-y-6 pb-16">
       <Toast toast={toast} />
 
+      {/* "< Settings" on one line, like every other app screen (AppHeader). */}
       <header>
-        <h1 className="font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">Settings</h1>
-        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">Your profile, sign-in, notifications and account.</p>
+        <div className="flex min-h-11 items-center gap-3">
+          <button
+            type="button"
+            onClick={leaveSettings}
+            aria-label="Back"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-slate-900 shadow-[0_2px_10px_rgba(15,23,42,0.14)] ring-1 ring-black/[0.03] transition active:scale-95 active:bg-slate-50 dark:bg-slate-800 dark:text-white dark:ring-white/10"
+          >
+            <ChevronLeft className="h-6 w-6" strokeWidth={2.25} />
+          </button>
+          {/* Phones: an open section is its own page, titled with its name (Back returns to
+              the list). Wide screens keep "Settings" with the sidebar beside the section. */}
+          <h1 className="min-w-0 flex-1 truncate font-heading text-2xl font-bold leading-tight text-primary-700 sm:text-3xl dark:text-white">
+            <span className="lg:hidden">{sectionOpen ? SECTIONS.find((x) => x.id === section)?.label : "Settings"}</span>
+            <span className="hidden lg:inline">Settings</span>
+          </h1>
+        </div>
+        <p className={cn("mt-2 text-sm text-neutral-600 dark:text-neutral-300", sectionOpen && "hidden lg:block")}>
+          Your profile, sign-in, notifications and account.
+        </p>
       </header>
 
       {loadError && (
@@ -377,24 +469,43 @@ export function UserSettingsManager({
       )}
 
       <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <nav className="flex gap-1 overflow-x-auto lg:flex-col" aria-label="Settings sections">
-          {SECTIONS.map(({ id, label, icon: Icon }) => (
+        {/* Phones: a vertical list (tap one to open it). Wide screens: a sidebar beside the section. */}
+        <nav
+          className={cn(
+            "flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:divide-neutral-800",
+            "lg:flex lg:gap-1 lg:divide-y-0 lg:rounded-none lg:border-0 lg:bg-transparent lg:dark:bg-transparent",
+            sectionOpen ? "hidden" : "flex",
+          )}
+          aria-label="Settings sections"
+        >
+          {SECTIONS.map(({ id, label, hint, icon: Icon }) => (
             <button
               key={id}
               type="button"
-              onClick={() => setSection(id)}
+              onClick={() => openSection(id)}
+              aria-current={section === id && sectionOpen ? "page" : undefined}
               className={cn(
-                "flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition",
-                section === id ? "bg-primary-50 text-primary-900 dark:bg-primary-950/40 dark:text-white" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800",
+                "flex w-full items-center gap-3 px-4 py-3.5 text-left text-sm font-semibold transition",
+                "lg:gap-2 lg:rounded-xl lg:px-3 lg:py-2",
+                section === id
+                  ? "lg:bg-primary-50 lg:text-primary-900 lg:dark:bg-primary-950/40 lg:dark:text-white"
+                  : "lg:text-neutral-600 lg:hover:bg-neutral-100 lg:dark:text-neutral-400 lg:dark:hover:bg-neutral-800",
+                "text-neutral-900 active:bg-neutral-50 dark:text-white dark:active:bg-neutral-800",
               )}
             >
-              <Icon className="h-4 w-4" />
-              {label}
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary-800 dark:bg-primary-950/40 dark:text-primary-200 lg:h-auto lg:w-auto lg:bg-transparent lg:text-current lg:dark:bg-transparent">
+                <Icon className="h-4 w-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block">{label}</span>
+                <span className="block truncate text-xs font-medium text-neutral-500 dark:text-neutral-400 lg:hidden">{hint}</span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400 lg:hidden" aria-hidden />
             </button>
           ))}
         </nav>
 
-        <div className="space-y-5">
+        <div className={cn("space-y-5 lg:block", sectionOpen ? "block" : "hidden")}>
           {section === "profile" && (
             <>
               <section className={cardCls}>
@@ -502,7 +613,7 @@ export function UserSettingsManager({
             <>
               <section className={cardCls}>
                 {user?.hasPassword === false ? (
-                  <div className="flex items-center justify-between gap-3" aria-label="No password set">
+                  <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between" aria-label="No password set">
                     <div>
                       <p className="font-bold text-neutral-900 dark:text-white">Password</p>
                       <p className="text-xs text-neutral-500">
@@ -520,7 +631,7 @@ export function UserSettingsManager({
                       <p className="font-bold text-neutral-900 dark:text-white">Password</p>
                       <p className="text-xs text-neutral-500">Changing it signs you out everywhere else.</p>
                     </div>
-                    <button type="button" onClick={() => openModal("password")} className={secondaryBtn}>
+                    <button type="button" onClick={() => openModal("password")} className={cn(secondaryBtn, "shrink-0 whitespace-nowrap")}>
                       Change password
                     </button>
                   </div>
@@ -534,7 +645,7 @@ export function UserSettingsManager({
                       Lost a device or signed in somewhere public? Sign out of every session except this one.
                     </p>
                   </div>
-                  <button type="button" disabled={busy} onClick={handleSignOutOthers} className={cn(secondaryBtn, "inline-flex items-center gap-1.5")}>
+                  <button type="button" disabled={busy} onClick={handleSignOutOthers} className={cn(secondaryBtn, "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap")}>
                     <LogOut className="h-3.5 w-3.5" /> Sign out others
                   </button>
                 </div>
@@ -758,6 +869,30 @@ export function UserSettingsManager({
                   </button>
                 </div>
               </section>
+              <section className={cn(cardCls, "border-rose-200 dark:border-rose-900")}>
+                <div className="flex items-center gap-2 text-rose-800 dark:text-rose-300">
+                  <AlertTriangle className="h-4 w-4" />
+                  <h2 className="font-heading text-base font-bold">Delete account and data</h2>
+                </div>
+                <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                  Permanently erases your name, contact details, identity documents, photo, saved rooms, alerts and
+                  notifications. Agreements, rent and dispute records are kept for as long as the law requires, without
+                  your name, email or phone. This can&apos;t be undone.
+                </p>
+                {closure && !closure.canClose && (
+                  <p className="text-xs text-neutral-600 dark:text-neutral-300">Resolve the items listed above first.</p>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!closure?.canClose}
+                    onClick={() => openModal("delete")}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete account
+                  </button>
+                </div>
+              </section>
             </>
           )}
         </div>
@@ -911,6 +1046,40 @@ export function UserSettingsManager({
               <button type="button" onClick={() => setModal(null)} className={secondaryBtn}>Cancel</button>
               <button type="submit" disabled={busy} className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
                 Close account
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {modal === "delete" && (
+        <Modal open onClose={() => setModal(null)} title="Delete your account and data">
+          <form onSubmit={submitDelete} className="space-y-4 text-xs">
+            <p className="text-neutral-600 dark:text-neutral-300">
+              Your personal data is erased for good and you won&apos;t be able to sign in again. Records we must keep by
+              law stay on file without your name, email or phone.
+            </p>
+            <label className="block font-bold">
+              Why are you leaving? (optional)
+              <input value={closeReason} maxLength={500} onChange={(e) => setCloseReason(e.target.value)} className={inputCls} />
+            </label>
+            <label className="block font-bold">
+              Password
+              <input type="password" required value={closePassword} onChange={(e) => setClosePassword(e.target.value)} autoComplete="current-password" className={inputCls} />
+            </label>
+            <label className="block font-bold">
+              Type DELETE to confirm
+              <input required value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} autoComplete="off" className={inputCls} />
+            </label>
+            {modalError && <p className="font-semibold text-rose-600">{modalError}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setModal(null)} className={secondaryBtn}>Cancel</button>
+              <button
+                type="submit"
+                disabled={busy || deleteConfirm.trim().toUpperCase() !== "DELETE"}
+                className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                Delete for good
               </button>
             </div>
           </form>

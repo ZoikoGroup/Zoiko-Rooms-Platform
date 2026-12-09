@@ -35,6 +35,7 @@ import { MarkdownMessage } from "@/components/admin/chat/MarkdownMessage";
 import { AssistantAvatar } from "@/components/chat/AssistantAvatar";
 import { ExternalDiscoveryCard } from "@/components/user/chat/ExternalDiscoveryCard";
 import { AssistantHome } from "@/components/user/chat/AssistantHome";
+import { stripCitationMarkers } from "@/lib/chat-text";
 import { AssistantStatus } from "@/components/user/chat/AssistantStatus";
 import { ChatHeaderMenu } from "@/components/user/chat/ChatHeaderMenu";
 import { ChatLanguageMenu } from "@/components/user/chat/ChatLanguageMenu";
@@ -56,6 +57,7 @@ import {
 import { sendContactEmail } from "@/lib/contact-email";
 import { cn } from "@/lib/utils";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
+import { useAppView } from "@/lib/app-view";
 import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
 import { classifyRisk, type RiskClass } from "@/lib/risk";
 
@@ -65,8 +67,9 @@ interface UserChatPanelProps {
   onUnread?: () => void;
 }
 
+// Smaller on phones so the four header buttons never crowd the title.
 const HEADER_BUTTON =
-  "flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:border-white/10 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-200";
+  "flex h-8 w-8 shrink-0 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:border-white/10 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-200";
 
 const EXPANDED_KEY = "zoiko-user-chat-expanded";
 
@@ -188,6 +191,8 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
   const toastShownRef = useRef(false);
 
   const speech = useSpeechRecognition();
+  // Phone / app: a short placeholder that fits on one line (no cut-off text or scrollbar).
+  const { appView } = useAppView();
   const synthesis = useSpeechSynthesis();
 
   const scrollToBottom = useCallback((smooth = true) => {
@@ -559,32 +564,32 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
         data-expanded={expanded ? "true" : "false"}
       >
         <header className="relative border-b border-slate-100 dark:border-white/10">
-          <div className="flex items-center justify-between gap-2 px-4 py-3">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/zoikorooms-icon-png.png" alt="" className="h-12 w-12 shrink-0 rounded-2xl" draggable={false} />
-              <div className="min-w-0">
+              <img src="/zoikorooms-icon-png.png" alt="" className="h-10 w-10 shrink-0 rounded-xl sm:h-12 sm:w-12 sm:rounded-2xl" draggable={false} />
+              <div className="min-w-0 overflow-hidden">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/logo.webp"
                   alt="Zoiko Rooms"
-                  className="h-6 w-auto max-w-[180px] object-contain object-left"
+                  className="h-5 w-auto max-w-[130px] object-contain object-left sm:h-6 sm:max-w-[180px] dark:box-content dark:rounded-md dark:bg-white dark:px-1.5 dark:py-0.5"
                   draggable={false}
                 />
-                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                <p className="hidden truncate text-xs text-slate-500 dark:text-slate-400 sm:block">
                   {isContinuing && activeTitle ? activeTitle : "Your rental & hosting helper"}
                 </p>
                 <AssistantStatus />
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <button
                 onClick={() => setHistoryOpen(true)}
                 aria-label="Conversation history"
                 title="History"
                 className={HEADER_BUTTON}
               >
-                <History className="h-5 w-5" />
+                <History className="h-4 w-4 sm:h-5 sm:w-5" />
               </button>
               <button
                 onClick={toggleExpanded}
@@ -606,7 +611,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                 title={t("Language")}
                 className={HEADER_BUTTON}
               >
-                <Languages className="h-5 w-5" />
+                <Languages className="h-4 w-4 sm:h-5 sm:w-5" />
               </button>
               <button
                 ref={menuButtonRef}
@@ -620,10 +625,10 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                 title="More options"
                 className={HEADER_BUTTON}
               >
-                <Ellipsis className="h-5 w-5" />
+                <Ellipsis className="h-4 w-4 sm:h-5 sm:w-5" />
               </button>
               <button onClick={onClose} aria-label="Close chat" title="Close" className={cn(HEADER_BUTTON, "bg-slate-100 dark:bg-white/10")}>
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4 sm:h-5 sm:w-5" />
               </button>
             </div>
           </div>
@@ -682,7 +687,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                 {synthesis.isSupported && (
                   <div className="ml-9 mt-1 flex">
                     <button
-                      onClick={() => synthesis.speak(String(message.id), shown(message))}
+                      onClick={() => synthesis.speak(String(message.id), stripCitationMarkers(shown(message)))}
                       aria-label={synthesis.speakingId === String(message.id) ? "Stop reading" : "Read aloud"}
                       title={synthesis.speakingId === String(message.id) ? "Stop reading" : "Read aloud"}
                       className={cn(
@@ -830,7 +835,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
               }}
               rows={1}
               aria-label="Message Ask Zoiko"
-              placeholder={speech.isListening ? "Listening…" : "Ask me anything about rooms, listings, payments, or rules…"}
+              placeholder={t(speech.isListening ? "Listening…" : appView ? "Ask Zoiko anything…" : "Ask me anything about rooms, listings, payments, or rules…")}
               disabled={sending}
               className="max-h-32 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 text-sm text-slate-700 outline-none placeholder:text-slate-400 disabled:opacity-60 dark:text-slate-200"
             />
@@ -873,9 +878,9 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             )}
           </form>
           <p className="mt-2.5 text-center text-[10px] leading-relaxed text-slate-400 dark:text-slate-500">
-            Provides information and helps you use Zoiko Rooms. It does not make platform decisions.
+            {t("Provides information and helps you use Zoiko Rooms. It does not make platform decisions.")}
             <br />
-            Zoiko Rooms is a trading name of Zoiko Realty Group.
+            {t("Zoiko Rooms is a trading name of Zoiko Realty Group.")}
           </p>
         </footer>
 

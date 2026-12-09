@@ -5,6 +5,7 @@ import Link from "next/link";
 import { BadgeCheck } from "lucide-react";
 import { errorMessage } from "@/lib/user-api";
 import { claimExternalRoom } from "@/lib/external-search";
+import { PageTitle } from "@/components/app/ui";
 
 /** ZR-AI-SEARCH-001 Claim & List: a provider who accepted a renter's
  *  introduction claims the room. A DRAFT listing they own is created; the
@@ -27,7 +28,7 @@ export default function ClaimRoomPage({ searchParams }: { searchParams: Promise<
 
   return (
     <div className="mx-auto max-w-xl space-y-4">
-      <h1 className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white">Claim your room</h1>
+      <PageTitle title="Claim your room" className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white" />
       {!result && !error && <p className="text-sm text-slate-400" role="status">Claiming the room...</p>}
       {error && <p className="text-sm text-accent-700" role="alert">{error}</p>}
       {result && (

@@ -141,7 +141,7 @@ export function UserSidebar({
 
         <div className="relative flex items-center justify-between px-5 py-5">
           <div className={cn(collapsed && "lg:hidden")}>
-            <Logo variant="light" href="/account" imgClassName="h-8 w-auto object-contain" />
+            <Logo variant="light" href="/account" imgClassName="h-6 w-auto object-contain" />
           </div>
           {collapsed && (
             <span className="mx-auto hidden h-9 w-9 items-center justify-center rounded-xl bg-primary-700 font-heading text-sm font-extrabold text-white lg:flex">
@@ -167,7 +167,7 @@ export function UserSidebar({
           </button>
         </div>
 
-        <nav className="relative mt-2 flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+        <nav className="relative mt-2 flex-1 space-y-4 overflow-y-auto px-3 pb-4 max-lg:[scrollbar-width:none] max-lg:[&::-webkit-scrollbar]:hidden">
           {navGroups.map((group) => (
             <div key={group.label || "root"} className="space-y-1">
               {group.label && (
@@ -226,7 +226,7 @@ export function UserSidebar({
           ))}
         </nav>
 
-        <div className="relative space-y-1 border-t border-white/10 p-3">
+        <div className="relative space-y-1 border-t border-white/10 p-3 max-lg:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           <button
             onClick={() => {
               onOpenChat();
@@ -247,6 +247,8 @@ export function UserSidebar({
             title={collapsed ? "Logout" : undefined}
             className={cn(
               "flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-primary-200 transition-colors hover:bg-accent-600/90 hover:text-white",
+              // Phones: the last item, set apart as a clear sign-out button.
+              "max-lg:mt-2 max-lg:justify-center max-lg:border max-lg:border-accent-500/50 max-lg:bg-accent-600/15 max-lg:py-3 max-lg:font-semibold max-lg:text-red-200 max-lg:active:bg-accent-600",
               collapsed && "lg:justify-center"
             )}
           >

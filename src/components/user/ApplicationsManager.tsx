@@ -1145,6 +1145,7 @@ export function ApplicationsManager() {
         }
         .search-box {
           flex-grow: 1;
+          min-width: 0;
           display: flex;
           align-items: center;
           gap: 8px;
@@ -1978,6 +1979,7 @@ export function ApplicationsManager() {
           }
           .filter-toggle {
             display: inline-flex;
+            flex-shrink: 0;
             align-items: center;
             gap: 6px;
             height: 46px;

@@ -52,6 +52,7 @@ import {
   subletRequestStatusLabel,
 } from "@/lib/status";
 import { useUserSession } from "@/components/user/UserSessionContext";
+import { PageTitle } from "@/components/app/ui";
 
 /** Formats dates as e.g. "Nov 1 – Jan 31" matching the Figma mock */
 function formatDateRange(start?: string | null, end?: string | null) {
@@ -654,12 +655,12 @@ export function HostingSubletRequestsManager({
       {/* 1. Header with red overline */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <div className="text-xs font-bold text-[#D80B0B] uppercase tracking-wider">
-            HOST WORKSPACE
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0C2B4E] dark:text-white tracking-tight mt-0.5">
-            Sublet Requests
-          </h1>
+          <PageTitle
+            eyebrow="HOST WORKSPACE"
+            eyebrowClassName="text-xs font-bold text-[#D80B0B] uppercase tracking-wider"
+            title="Sublet Requests"
+            className="text-2xl sm:text-3xl font-extrabold text-[#0C2B4E] dark:text-white tracking-tight mt-0.5"
+          />
           <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-3xl leading-relaxed">
             Review tenant requests to sublet, confirm decision authority and conditions, and track approved sublets.
           </p>

@@ -679,12 +679,20 @@ def erase_identity_data(db: Session, admin: AdminUser, party_id: int, *, reason:
     """A lawful deletion request: removes stored evidence, document numbers,
     names and dates of birth, and leaves the person unverified. Decisions and
     the audit trail (which hold no identity content) are kept. (Face-match photos are never stored.)"""
-    from app.core.identity_uploads import delete_identity_document
-
     if admin.role != "super_admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Super admin access required")
     if not reason.strip():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Give the reason for the erasure request")
+    result = erase_identity_for_party(db, party_id, actor_kind="admin", actor_id=str(admin.id), correlation_id=correlation_id)
+    db.commit()
+    return result
+
+
+def erase_identity_for_party(db: Session, party_id: int, *, actor_kind: str, actor_id: str, correlation_id: str = "") -> dict:
+    """The erasure itself, shared by the admin action above and self-service account
+    deletion (crud/user_settings.delete_account). The caller commits."""
+    from app.core.identity_uploads import delete_identity_document
+
     sessions = list(db.scalars(select(IdentityVerification).where(IdentityVerification.party_id == party_id)))
     for session in sessions:
         if session.document_file_path:
@@ -710,8 +718,8 @@ def erase_identity_data(db: Session, admin: AdminUser, party_id: int, *, reason:
         profile.updated_at = _now()
         emit_event(db, "IDENTITY_DATA_ERASED", "identity_verification", f"profile:{profile.id}",
                    {"partyId": party_id, "sessions": len(sessions)},
-                   correlation_id=correlation_id, actor_kind="admin", actor_id=str(admin.id))
-    db.commit()
+                   correlation_id=correlation_id, actor_kind=actor_kind, actor_id=actor_id)
+    db.flush()
     return {"sessions": len(sessions)}
 
 

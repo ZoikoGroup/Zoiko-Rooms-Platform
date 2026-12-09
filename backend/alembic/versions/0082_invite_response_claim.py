@@ -3,7 +3,7 @@
 Additive: three nullable columns on external_listing_invitations.
 
 Revision ID: 0082_invite_response_claim
-Revises: 0081_us_outreach_policy
+Revises: 0082_merge_mobile_phase_2
 Create Date: 2026-12-09 17:00:00.000000
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 
 revision: str = "0082_invite_response_claim"
-down_revision: Union[str, None] = "0081_us_outreach_policy"
+down_revision: Union[str, None] = "0082_merge_mobile_phase_2"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

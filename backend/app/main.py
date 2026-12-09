@@ -73,6 +73,8 @@ from app.api.routes import (
     user_identity,
     user_identity_flow,
     user_notifications,
+    user_push_devices,
+    user_saved_listings,
     user_payments,
     user_rentals,
     user_verification,
@@ -239,6 +241,8 @@ app.include_router(user_chat.router)
 app.include_router(handoffs.router)
 app.include_router(feature_flags.router)
 app.include_router(user_notifications.router)
+app.include_router(user_push_devices.router)
+app.include_router(user_saved_listings.router)
 app.include_router(admin_notifications.router)
 app.include_router(user_contact.router)
 app.include_router(admin_contact.router)
