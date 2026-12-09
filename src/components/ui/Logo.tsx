@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { apiClientFetch } from "@/lib/api-client";
 import { LOGO_UPDATED_EVENT } from "@/lib/branding";
 
@@ -17,9 +18,13 @@ interface LogoProps {
 
 export function Logo({ src, href = "/", className, imgClassName }: LogoProps) {
   const [storedLogo, setStoredLogo] = useState("");
+  const pathname = usePathname() ?? "";
+  // The saved logo comes from an admin-only endpoint, so customer pages (which are never allowed to call it)
+  // skip the request and use the default logo instead of logging a 401 on every page.
+  const customerArea = /^\/(account|provider|find-a-room|listings|unsubscribe)(\/|$)/.test(pathname);
 
   useEffect(() => {
-    if (src) return;
+    if (src || customerArea) return;
 
     function fetchLogo() {
       apiClientFetch<{ logoUrl: string }>("/api/settings/branding")
@@ -30,7 +35,7 @@ export function Logo({ src, href = "/", className, imgClassName }: LogoProps) {
     fetchLogo();
     window.addEventListener(LOGO_UPDATED_EVENT, fetchLogo);
     return () => window.removeEventListener(LOGO_UPDATED_EVENT, fetchLogo);
-  }, [src]);
+  }, [src, customerArea]);
 
   const resolvedSrc = src || storedLogo || DEFAULT_LOGO;
 
