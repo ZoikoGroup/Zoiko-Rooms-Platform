@@ -103,8 +103,9 @@ export function UserTopbar({ onOpenMobileSidebar }: { onOpenMobileSidebar: () =>
 
   async function handleLogout() {
     await userLogout();
-    router.push("/account/login");
-    router.refresh();
+    // A full page load: no client-side (_rsc) fetch of the login page, and no signed-in page state left behind (BUG-040).
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full load
+    window.location.href = "/account/login";
   }
 
   const displayName = user?.fullName || user?.email || "My account";

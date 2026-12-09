@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { listHostRentalRecords, listHostedApplications } from "@/lib/user-api";
 import {
   ChevronLeft,
@@ -89,7 +89,6 @@ export function UserSidebar({
   onOpenChat: () => void;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [badgeCounts, setBadgeCounts] = useState<{ applications?: number; rentalRecords?: number }>({});
 
   useEffect(() => {
@@ -116,8 +115,9 @@ export function UserSidebar({
 
   async function handleLogout() {
     await userLogout();
-    router.push("/account/login");
-    router.refresh();
+    // A full page load: no client-side (_rsc) fetch of the login page, and no signed-in page state left behind (BUG-040).
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full load
+    window.location.href = "/account/login";
   }
 
   return (
