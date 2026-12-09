@@ -15,10 +15,12 @@ vi.mock("@/lib/external-rooms-admin", async (orig) => ({
   prepareOwnerLetter: vi.fn(),
   previewUnreachable: vi.fn(),
   markUnreachable: vi.fn(),
+  editInterestProviderEmail: vi.fn(),
 }));
 
 import {
   checkInterestLocation,
+  editInterestProviderEmail,
   recheckInterestWithSource,
   listInterests,
   lookUpInterestOwner,
@@ -494,5 +496,81 @@ describe("recheck with the source", () => {
     render(<ExternalInterestsManager />);
     fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
     expect(await screen.findByRole("button", { name: /recheck with source/i })).toBeDisabled();
+  });
+});
+
+describe("when the source gave a contact we can email", () => {
+  const EMAILABLE = () => entry({
+    emailInvite: { canSend: true, blockedReasons: [], to: "agent@example.test" },
+    room: { ...entry().room, providerContact: "agent@example.test" },
+  });
+  const open = async () => {
+    show([EMAILABLE()]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    return screen.findByLabelText("Reach the provider");
+  };
+
+  it("leads with the email invitation and keeps every RentCast-credit step out of the way", async () => {
+    const reach = await open();
+    expect(within(reach).getByRole("button", { name: /review & send email invitation|review message|review.*invitation/i })).toBeInTheDocument();
+    expect(within(reach).queryByRole("button", { name: /look up owner/i })).toBeNull();
+    expect(within(reach).queryByRole("button", { name: /review letter/i })).toBeNull();
+    expect(within(reach).queryByLabelText("Letter")).toBeNull();
+    // no source recheck is offered up front either: the provider can say whether the room is free
+    expect(screen.queryByRole("button", { name: /recheck with source \(uses 1 request\)/i })).toBeNull();
+    expect(lookUpInterestOwner).not.toHaveBeenCalled();
+    expect(recheckInterestWithSource).not.toHaveBeenCalled();
+  });
+
+  it("explains why no source request is needed, and still lets the admin ask the source on purpose", async () => {
+    await open();
+    const box = await screen.findByLabelText("Availability");
+    expect(box.textContent).toContain("asks whether the room is still free");
+    fireEvent.click(within(box).getByRole("button", { name: /check with the source anyway/i }));
+    expect(await within(box).findByRole("button", { name: /recheck with source \(uses 1 request\)/i })).toBeInTheDocument();
+    expect(recheckInterestWithSource).not.toHaveBeenCalled(); // revealing the button spends nothing
+  });
+
+  it("keeps the map location check available, since it is not a RentCast request", async () => {
+    await open();
+    expect(await screen.findByRole("button", { name: /check location \(uses 1 map request\)/i })).toBeInTheDocument();
+  });
+
+  it("offers owner lookup, the letter and 'nobody can be reached' under More options", async () => {
+    const reach = await open();
+    fireEvent.click(within(reach).getByRole("button", { name: /^more options$/i }));
+    const more = within(reach).getByLabelText("More options");
+    expect(within(more).getByRole("button", { name: /look up owner \(uses 1 request\)/i })).toBeInTheDocument();
+    expect(within(more).getByRole("button", { name: /review letter/i })).toBeInTheDocument();
+    expect(within(more).getByText(/if nobody can be reached about this room/i)).toBeInTheDocument();
+    expect(lookUpInterestOwner).not.toHaveBeenCalled(); // opening the section spends nothing
+    fireEvent.click(within(reach).getByRole("button", { name: /hide more options/i }));
+    expect(within(reach).queryByLabelText("More options")).toBeNull();
+  });
+
+  it("still shows owner lookup first when the contact email cannot be used (blocked)", async () => {
+    show([entry({ emailInvite: { canSend: false, blockedReasons: ["Email is not a permitted channel"], to: "agent@example.test" } })]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    const reach = await screen.findByLabelText("Reach the provider");
+    expect(within(reach).getByRole("button", { name: /look up owner \(uses 1 request\)/i })).toBeInTheDocument();
+    expect(within(reach).queryByRole("button", { name: /^more options$/i })).toBeNull();
+  });
+});
+
+describe("correcting the address the invitation goes to", () => {
+  it("is offered for a customer who has not signed up yet, as well as for one who has", async () => {
+    show([
+      entry({ key: "pending-7", stage: "WAITING_SIGNUP", emailInvite: { canSend: true, blockedReasons: [], to: "agent@example.test" } }),
+    ]);
+    render(<ExternalInterestsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /open request/i }));
+    const reach = await screen.findByLabelText("Reach the provider");
+    fireEvent.click(within(reach).getByRole("button", { name: /edit address/i }));
+    fireEvent.change(within(reach).getByRole("textbox"), { target: { value: "me@mine.example" } });
+    vi.mocked(editInterestProviderEmail).mockResolvedValue(undefined as never);
+    fireEvent.click(within(reach).getByRole("button", { name: /^save address/i }));
+    await waitFor(() => expect(editInterestProviderEmail).toHaveBeenCalledWith("pending-7", "me@mine.example"));
   });
 });

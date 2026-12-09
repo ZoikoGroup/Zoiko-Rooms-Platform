@@ -214,6 +214,28 @@ def test_an_email_invitation_goes_only_to_a_contact_the_source_gave(client, db_s
     assert client.post(f"{BASE}/opp-{with_contact.id}/invite", json={"confirm": True}, cookies=ck).status_code == 409
 
 
+def test_the_admin_can_correct_the_address_for_a_customer_who_has_not_signed_up(client, db_session):
+    _pending(db_session, "lead@example.test", i=6, contact="agent@example.com")
+    from app.models.external_search import ExternalPendingInterest
+    row = db_session.scalar(select(ExternalPendingInterest))
+    before = row.expires_at
+    ck = _ck(db_session)
+    key = f"pending-{row.id}"
+    shown = [i for i in client.get(BASE, cookies=ck).json()["interests"] if i["key"] == key][0]
+    assert shown["email_invite"]["to"] == "agent@example.com"
+    assert client.put(f"{BASE}/{key}/provider-email", json={"email": "not an email"}, cookies=ck).status_code == 400
+    ok = client.put(f"{BASE}/{key}/provider-email", json={"email": " me@mine.example "}, cookies=ck)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["view"]["email_invite"]["to"] == "me@mine.example"
+    db_session.refresh(row)
+    assert row.expires_at == before  # the 7-day limit on the saved details is not extended
+    sent = client.post(f"{BASE}/{key}/invite", json={"confirm": True}, cookies=ck)
+    assert sent.status_code == 200, sent.text
+    (to, _, _k), = _setup.sent  # type: ignore[attr-defined]
+    assert to == "me@mine.example"  # the corrected address, never the one the source gave
+    assert client.put(f"{BASE}/pending-999/provider-email", json={"email": "a@b.example"}, cookies=ck).status_code == 404
+
+
 def test_the_admin_can_correct_the_address_an_invitation_goes_to(client, db_session):
     _, opp = _signed_up(db_session, "x@example.test", i=1, contact="agent@example.com")
     _, pending = _pending(db_session, i=2), None

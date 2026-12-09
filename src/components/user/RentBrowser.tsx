@@ -1049,8 +1049,8 @@ export function RentBrowser() {
           </div>
 
           {/* ZR-SEARCH-003: only after a genuine zero result, and only if the visitor opts in. */}
-          {/* The filters above narrow the external rooms too (rent, room type, sort); the ones a source cannot
-              answer are listed as not applied. Changing a filter never asks a source for anything new. */}
+          {/* The external rooms have their own filter bar (rent, type, bedrooms, bathrooms, size, age). The filters
+              above are for Zoiko Rooms listings only. Changing either never asks a source for anything new. */}
           {/* Typing alone does not ask other sources about the place; this does. */}
           {!loadingBackend &&
             activeLocationQuery.trim().length >= 3 &&
@@ -1066,19 +1066,8 @@ export function RentBrowser() {
           {!loadingBackend && (
             <ExternalRoomSuggestions
               city={externalCity}
-              filters={{
-                price: priceFilter,
-                priceCurrency,
-                rates: rates?.usdPerUnit ?? null,
-                roomType: roomTypeFilter,
-                furnished: furnishedFilter,
-                availability: availabilityFilter,
-                stayMonths,
-                bathrooms: selectedBathrooms,
-                amenities: selectedAmenities,
-                accessibility: selectedAccessibility,
-                sortBy,
-              }}
+              displayCurrency={priceCurrency}
+              rates={rates?.usdPerUnit ?? null}
             />
           )}
         </section>

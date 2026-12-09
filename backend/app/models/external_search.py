@@ -586,6 +586,12 @@ class ExternalListingInvitation(Base):
     sent_by_admin_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The provider said "I would like to list this room" on the invitation page (no account needed for that).
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The DRAFT listing the provider created from the invitation, once signed in. Not an address or an owner.
+    listing_id: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    # Set once the interested customers were told the room is live, so they are told only once.
+    live_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ExternalListingCache(Base):

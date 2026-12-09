@@ -2,60 +2,72 @@ import { convertAmount, humanizeRoomType, parsePriceFilter, rentPasses } from "@
 import type { RoomCardData } from "@/components/user/ExternalRoomCard";
 
 /**
- * The Find a Room filters, applied to the external rooms already on screen.
+ * The filters for the external (RentCast) rooms, separate from the Find a Room filters for Zoiko Rooms listings.
  *
- * This runs in the browser on the rooms the search returned. It never asks a source for anything, so changing a
- * filter costs no request at all (a source's rooms are fetched once per city, whatever the filters).
+ * Each kind of room gets only the filters it can honestly be checked against. A source such as RentCast gives the
+ * rent, property type, bedrooms, bathrooms, size and how long the advert has been up; it does not say whether a
+ * place is furnished, what amenities it has or when it is free. So those are not offered here at all, and nothing
+ * is ever quietly ignored.
  *
- * Only filters an external room can honestly be checked against are applied. A source such as RentCast gives the
- * rent, bedrooms, bathrooms, size and type; it does not say whether a room is furnished, what amenities it has,
- * when it is free, or whether a bathroom is private. Those filters are NOT applied, and `notApplied` names them so
- * the page can say so instead of quietly ignoring them.
+ * This runs in the browser on the rooms the search already returned. It never asks a source for anything, so
+ * changing a filter costs no request (a source's rooms are fetched once per city, whatever the filters).
+ *
+ * A room that does not state a value (no bedroom count, say) is left out when that filter is set, because we
+ * cannot say it meets the limit.
  */
 export interface ExternalFilterInput {
-  /** "all" or a whole number: the most rent per month, in `priceCurrency`. */
+  /** "all", a whole number (most rent per month) or "above:N", in `priceCurrency`. */
   price: string;
   priceCurrency: string;
   /** Indicative exchange rates (USD per unit), as the Zoiko Rooms listings use. Null = same-currency only. */
   rates: Record<string, number> | null;
-  /** "all" or a room type chosen on the page. */
-  roomType: string;
-  furnished: string;
-  availability: string;
-  stayMonths: number;
-  bathrooms: string[];
-  amenities: string[];
-  accessibility: string[];
-  sortBy: "best" | "plow" | "phigh" | "soon";
+  /** "all" or a US state/region as the source gives it ("AK"). */
+  state: string;
+  /** "all" or a property type as the source names it, humanised ("Single family"). */
+  propertyType: string;
+  /** "all" or the fewest bedrooms ("2" = 2 or more). */
+  bedrooms: string;
+  /** "all" or the fewest bathrooms ("2" = 2 or more). */
+  bathrooms: string;
+  /** "all" or the smallest size in square feet. */
+  minSize: string;
+  /** "all" or the most days the advert may have been up. */
+  listed: string;
+  sortBy: "newest" | "plow" | "phigh" | "best";
 }
+
+export const NO_EXTERNAL_FILTERS: Omit<ExternalFilterInput, "priceCurrency" | "rates"> = {
+  price: "all",
+  state: "all",
+  propertyType: "all",
+  bedrooms: "all",
+  bathrooms: "all",
+  minSize: "all",
+  listed: "all",
+  // Newest first by default: the most recently listed rooms on top, then older ones day by day.
+  sortBy: "newest",
+};
+
+export const BEDROOM_CHOICES = ["1", "2", "3", "4"] as const;
+export const BATHROOM_CHOICES = ["1", "2", "3"] as const;
+export const SIZE_CHOICES = [500, 750, 1000, 1500, 2000] as const;
+export const LISTED_CHOICES = [7, 14, 30, 60] as const;
 
 export interface ExternalFilterResult<T> {
   cards: T[];
   /** How many rooms there were before filtering. */
   total: number;
-  /** Filters that were applied, in plain words ("Price up to $1,500"). */
+  /** Filters that were applied, in plain words ("2+ bedrooms"). */
   applied: string[];
-  /** Filters the visitor chose that the source cannot answer, so they were not applied. */
-  notApplied: string[];
   /** Rooms left out of a price limit only because no exchange rate was available to compare them. */
   hiddenByCurrency: number;
 }
 
-const SCOPE_LABEL: Record<string, string> = {
-  WHOLE_UNIT: "Whole unit",
-  ROOM: "Private room",
-  SHARED_ROOM: "Shared room",
-  BED_SPACE: "Bed space",
-};
-
 const norm = (s: string) => s.trim().toLowerCase();
 
-/** A room matches a chosen type by what the source calls it ("Apartment") or by what is being let ("Whole unit"). */
-function typeMatches(card: RoomCardData, wanted: string): boolean {
-  const w = norm(wanted);
-  if (norm(humanizeRoomType(card.roomType)) === w) return true;
-  const scope = card.roomDetails?.scope;
-  return Boolean(scope && SCOPE_LABEL[scope] && norm(SCOPE_LABEL[scope]) === w);
+/** A whole number from a filter value, or null for "all" or anything else. */
+function count(value: string): number | null {
+  return /^\d{1,6}$/.test(value.trim()) ? Number(value) : null;
 }
 
 /** Rent per month in the limit's currency, or null when it is unknown or cannot be converted. */
@@ -64,9 +76,29 @@ function rentIn(card: RoomCardData, currency: string, rates: Record<string, numb
   return convertAmount(card.rentMonthly, card.currency ?? currency, currency, rates);
 }
 
+/** The states/regions present in these rooms (as the source gives them), for the State filter. A city name is not
+ *  unique ("Palmer" is in Alaska, Massachusetts and Texas), so one search can return several. */
+export function externalStates(cards: Pick<RoomCardData, "locationRegion">[]): string[] {
+  const seen = new Map<string, string>();
+  for (const c of cards) {
+    const label = (c.locationRegion ?? "").trim();
+    if (label && !seen.has(norm(label))) seen.set(norm(label), label);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/** The property types present in these rooms, as the source names them, for the type filter's choices. */
+export function externalPropertyTypes(cards: Pick<RoomCardData, "roomType">[]): string[] {
+  const seen = new Map<string, string>();
+  for (const c of cards) {
+    const label = humanizeRoomType(c.roomType);
+    if (label && !seen.has(norm(label))) seen.set(norm(label), label);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
 export function filterExternalCards<T extends RoomCardData>(cards: T[], f: ExternalFilterInput): ExternalFilterResult<T> {
   const applied: string[] = [];
-  const notApplied: string[] = [];
   let hiddenByCurrency = 0;
   let out = [...cards];
 
@@ -88,19 +120,39 @@ export function filterExternalCards<T extends RoomCardData>(cards: T[], f: Exter
     });
   }
 
-  if (f.roomType !== "all") {
-    applied.push(`Room type: ${f.roomType}`);
-    out = out.filter((c) => typeMatches(c, f.roomType));
+  if (f.state !== "all") {
+    applied.push(`State: ${f.state}`);
+    out = out.filter((c) => norm(c.locationRegion ?? "") === norm(f.state));
   }
 
-  // Chosen filters the source cannot answer. Named, never silently dropped.
-  if (f.furnished !== "all") notApplied.push("Furnished");
-  if (f.availability !== "all") notApplied.push("Availability / move-in date");
-  if (f.stayMonths > 0) notApplied.push("Length of stay");
-  if (f.bathrooms.length > 0) notApplied.push("Bathroom (private or shared)");
-  if (f.amenities.length > 0) notApplied.push("Amenities");
-  if (f.accessibility.length > 0) notApplied.push("Accessibility");
-  if (f.sortBy === "soon") notApplied.push("Sort by soonest available");
+  if (f.propertyType !== "all") {
+    applied.push(`Type: ${f.propertyType}`);
+    out = out.filter((c) => norm(humanizeRoomType(c.roomType)) === norm(f.propertyType));
+  }
+
+  const beds = count(f.bedrooms);
+  if (beds !== null) {
+    applied.push(`${beds}+ bedroom${beds === 1 ? "" : "s"}`);
+    out = out.filter((c) => c.roomDetails?.bedrooms != null && c.roomDetails.bedrooms >= beds);
+  }
+
+  const baths = count(f.bathrooms);
+  if (baths !== null) {
+    applied.push(`${baths}+ bathroom${baths === 1 ? "" : "s"}`);
+    out = out.filter((c) => c.roomDetails?.bathrooms != null && c.roomDetails.bathrooms >= baths);
+  }
+
+  const size = count(f.minSize);
+  if (size !== null) {
+    applied.push(`${size.toLocaleString()}+ sq ft`);
+    out = out.filter((c) => c.roomDetails?.squareFeet != null && c.roomDetails.squareFeet >= size);
+  }
+
+  const days = count(f.listed);
+  if (days !== null) {
+    applied.push(`Listed within ${days} days`);
+    out = out.filter((c) => c.roomDetails?.daysOnMarket != null && c.roomDetails.daysOnMarket <= days);
+  }
 
   if (f.sortBy === "plow" || f.sortBy === "phigh") {
     const dir = f.sortBy === "plow" ? 1 : -1;
@@ -112,12 +164,24 @@ export function filterExternalCards<T extends RoomCardData>(cards: T[], f: Exter
       if (rb === null) return -1;
       return (ra - rb) * dir;
     });
+  } else if (f.sortBy === "newest") {
+    out.sort((a, b) => {
+      const da = a.roomDetails?.daysOnMarket ?? null;
+      const db = b.roomDetails?.daysOnMarket ?? null;
+      if (da === null && db === null) return 0;
+      if (da === null) return 1; // an advert of unknown age goes last
+      if (db === null) return -1;
+      return da - db;
+    });
   }
 
-  return { cards: out, total: cards.length, applied, notApplied, hiddenByCurrency };
+  return { cards: out, total: cards.length, applied, hiddenByCurrency };
 }
 
-/** True when the visitor has any filter set that this module looks at. */
+/** True when the visitor has any filter set, or a sort other than the default (newest first). */
 export function hasExternalFilters(f: ExternalFilterInput): boolean {
-  return f.price !== "all" || f.roomType !== "all" || f.sortBy === "plow" || f.sortBy === "phigh";
+  return (
+    f.price !== "all" || f.state !== "all" || f.propertyType !== "all" || f.bedrooms !== "all" || f.bathrooms !== "all" ||
+    f.minSize !== "all" || f.listed !== "all" || f.sortBy !== "newest"
+  );
 }
