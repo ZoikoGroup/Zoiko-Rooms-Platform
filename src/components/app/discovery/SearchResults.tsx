@@ -275,7 +275,7 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
 
       <BottomSheet open={sheet === "dates"} title="Move-in and stay" onClose={() => setSheet(null)} footer={<AppButton onClick={applyDraft}>Show rooms</AppButton>}>
         <MoveInField value={draft.moveIn} min={today} onChange={(v) => setDraft({ ...draft, moveIn: v || today })} />
-        <div className="mt-4 text-xs font-semibold text-slate-500">Length of stay</div>
+        <div className="mt-5 text-sm font-bold text-slate-800 dark:text-white">Length of stay</div>
         <div className="mt-1">
           <StayChooser value={draft.stayMonths} onChange={(m) => setDraft({ ...draft, stayMonths: m })} />
         </div>
@@ -396,7 +396,7 @@ function SectionTitle({ children, icon }: { children: React.ReactNode; icon?: Re
 function SheetGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="border-b border-slate-100 py-2 last:border-0 dark:border-white/10">
-      <div className="pt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+      <div className="pt-1 text-sm font-bold text-slate-800 dark:text-white">{title}</div>
       {children}
     </div>
   );

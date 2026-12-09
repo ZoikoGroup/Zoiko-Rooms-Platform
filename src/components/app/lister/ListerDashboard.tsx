@@ -36,6 +36,7 @@ export function ListerDashboard() {
   return (
     <AppScreen
       title="Dashboard"
+      back
       action={
         <>
           <IconButton label="Activity" href="/account/host/activity">

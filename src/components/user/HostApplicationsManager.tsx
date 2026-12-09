@@ -44,6 +44,7 @@ import { HostOfferAgreementPanel } from "@/components/user/HostOfferAgreementPan
 import { Modal } from "@/components/ui/Modal";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
 import { Loader } from "@/components/ui/Loader";
+import { PageTitle } from "@/components/app/ui";
 
 export type ApplicationStatusKey =
   | "new"
@@ -901,12 +902,12 @@ export function HostApplicationsManager() {
       {/* 1. Page Header (Without Application settings button) */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
         <div className="space-y-1.5 max-w-3xl">
-          <p className="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading">
-            Host workspace
-          </p>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white font-heading tracking-tight leading-tight">
-            Applications
-          </h1>
+          <PageTitle
+            eyebrow="Host workspace"
+            eyebrowClassName="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading"
+            title="Applications"
+            className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white font-heading tracking-tight leading-tight"
+          />
           <p className="text-xs sm:text-sm md:text-base text-slate-500 dark:text-slate-400 font-normal leading-relaxed">
             Review applicants, compare relevant rental details, communicate with renters, and progress selected
             applicants to the next stage.
@@ -951,99 +952,57 @@ export function HostApplicationsManager() {
         </div>
       ) : null}
 
-      {/* 2. Four Interactive Status Metric Cards (Dynamically calculated) */}
+      {/* 2. Four Interactive Status Metric Cards (Dynamically calculated).
+          Phones: number, then the full label and hint underneath (nothing cut off), the
+          small icon in the corner. Wider screens: number and text side by side. */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
-        {/* New Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "new" ? "" : "new"))}
-          aria-pressed={cardFilter === "new"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "new"
-              ? "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-[#05603A] dark:text-emerald-400 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.newCount}
+        {(
+          [
+            { key: "new", label: "New", hint: "Not yet reviewed", count: counts.newCount,
+              tile: "bg-emerald-50 dark:bg-emerald-950/40 text-[#05603A] dark:text-emerald-400",
+              active: "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20",
+              icon: <span className="block size-2.5 rounded-full bg-[#05603A]" /> },
+            { key: "review", label: "In Review", hint: "You’ve started review", count: counts.reviewCount,
+              tile: "bg-blue-50 dark:bg-blue-950/40 text-[#1D3F8F] dark:text-blue-300",
+              active: "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20",
+              icon: <Eye className="size-4 text-[#1D3F8F]" /> },
+            { key: "short", label: "Shortlisted", hint: "Kept for consideration", count: counts.shortCount,
+              tile: "bg-purple-50 dark:bg-purple-950/40 text-[#5B2AB8] dark:text-purple-300",
+              active: "border-[#5B2AB8] bg-[#F9F5FF] dark:bg-purple-950/20",
+              icon: <Star className="size-4 text-[#5B2AB8]" /> },
+            { key: "action", label: "Action Required", hint: "Deadline or review", count: counts.actionCount,
+              tile: "bg-red-50 dark:bg-red-950/40 text-[#B42318] dark:text-red-400",
+              active: "border-[#B42318] bg-[#FFF7F7] dark:bg-red-950/20",
+              icon: <AlertTriangle className="size-4 text-[#B42318]" /> },
+          ] as const
+        ).map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            onClick={() => setCardFilter((prev) => (prev === c.key ? "" : c.key))}
+            aria-pressed={cardFilter === c.key}
+            className={`relative p-4 rounded-2xl border-2 transition text-left shadow-2xs cursor-pointer ${
+              cardFilter === c.key
+                ? c.active
+                : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
+            }`}
+          >
+            <span className="absolute right-3.5 top-3.5" aria-hidden>
+              {c.icon}
             </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">New</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Not yet reviewed</p>
-            </div>
-          </div>
-          <div className="size-2.5 rounded-full bg-[#05603A] self-start mt-1 shrink-0" />
-        </button>
-
-        {/* In Review Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "review" ? "" : "review"))}
-          aria-pressed={cardFilter === "review"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "review"
-              ? "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-[#1D3F8F] dark:text-blue-300 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.reviewCount}
+            <span className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3 sm:pr-5">
+              <span className={`size-11 sm:size-12 rounded-xl font-extrabold text-2xl font-heading flex items-center justify-center shrink-0 ${c.tile}`}>
+                {c.count}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] sm:text-base font-extrabold leading-tight text-[#0C2B4E] dark:text-white font-heading">
+                  {c.label}
+                </span>
+                <span className="mt-1 block text-xs leading-snug text-slate-500 dark:text-slate-400">{c.hint}</span>
+              </span>
             </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">In Review</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">You’ve started review</p>
-            </div>
-          </div>
-          <Eye className="size-4 text-[#1D3F8F] self-start mt-1 shrink-0" />
-        </button>
-
-        {/* Shortlisted Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "short" ? "" : "short"))}
-          aria-pressed={cardFilter === "short"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "short"
-              ? "border-[#5B2AB8] bg-[#F9F5FF] dark:bg-purple-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-[#5B2AB8] dark:text-purple-300 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.shortCount}
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">Shortlisted</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Kept for consideration</p>
-            </div>
-          </div>
-          <Star className="size-4 text-[#5B2AB8] self-start mt-1 shrink-0" />
-        </button>
-
-        {/* Action Required Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "action" ? "" : "action"))}
-          aria-pressed={cardFilter === "action"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "action"
-              ? "border-[#B42318] bg-[#FFF7F7] dark:bg-red-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#B42318] dark:text-red-400 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.actionCount}
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">Action Required</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Deadline or review</p>
-            </div>
-          </div>
-          <AlertTriangle className="size-4 text-[#B42318] self-start mt-1 shrink-0" />
-        </button>
+          </button>
+        ))}
       </div>
 
       {/* 3. Action Strip (Dynamic attention items) */}

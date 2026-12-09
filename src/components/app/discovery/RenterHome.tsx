@@ -104,7 +104,7 @@ export function RenterHome() {
               aria-haspopup="dialog"
               className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-left focus-visible:border-primary-500 focus-visible:outline-none dark:border-white/15 dark:bg-slate-900"
             >
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400">Length of stay</span>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Length of stay</span>
               <span className="flex h-7 items-center gap-1.5">
                 <Clock className="h-4 w-4 shrink-0 text-slate-400" />
                 <span className="min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-white">{stayLabel(stay)}</span>

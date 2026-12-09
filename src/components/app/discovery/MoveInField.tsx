@@ -32,7 +32,7 @@ export function MoveInField({
         className
       )}
     >
-      <span className="block text-[11px] text-slate-500 dark:text-slate-400">{label}</span>
+      <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">{label}</span>
       <span className="flex h-7 items-center gap-1.5">
         <CalendarDays className="h-4 w-4 shrink-0 text-slate-400" />
         <span className={cn("min-w-0 flex-1 truncate text-sm", value ? "text-slate-800 dark:text-white" : "text-slate-400")}>

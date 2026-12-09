@@ -439,23 +439,25 @@ export function UserSettingsManager({
     <div className="space-y-6 pb-16">
       <Toast toast={toast} />
 
-      {/* Back on its own row above the title, like every other app screen (AppHeader). */}
+      {/* "< Settings" on one line, like every other app screen (AppHeader). */}
       <header>
-        <button
-          type="button"
-          onClick={leaveSettings}
-          aria-label="Back"
-          className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full text-primary-700 hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
-        >
-          <ChevronLeft className="h-6 w-6" />
-        </button>
-        {/* Phones: an open section is its own page, titled with its name (Back returns to
-            the list). Wide screens keep "Settings" with the sidebar beside the section. */}
-        <h1 className="mt-1 font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">
-          <span className="lg:hidden">{sectionOpen ? SECTIONS.find((x) => x.id === section)?.label : "Settings"}</span>
-          <span className="hidden lg:inline">Settings</span>
-        </h1>
-        <p className={cn("mt-1 text-sm text-neutral-600 dark:text-neutral-300", sectionOpen && "hidden lg:block")}>
+        <div className="flex min-h-11 items-center gap-3">
+          <button
+            type="button"
+            onClick={leaveSettings}
+            aria-label="Back"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-slate-900 shadow-[0_2px_10px_rgba(15,23,42,0.14)] ring-1 ring-black/[0.03] transition active:scale-95 active:bg-slate-50 dark:bg-slate-800 dark:text-white dark:ring-white/10"
+          >
+            <ChevronLeft className="h-6 w-6" strokeWidth={2.25} />
+          </button>
+          {/* Phones: an open section is its own page, titled with its name (Back returns to
+              the list). Wide screens keep "Settings" with the sidebar beside the section. */}
+          <h1 className="min-w-0 flex-1 truncate font-heading text-2xl font-bold leading-tight text-primary-700 sm:text-3xl dark:text-white">
+            <span className="lg:hidden">{sectionOpen ? SECTIONS.find((x) => x.id === section)?.label : "Settings"}</span>
+            <span className="hidden lg:inline">Settings</span>
+          </h1>
+        </div>
+        <p className={cn("mt-2 text-sm text-neutral-600 dark:text-neutral-300", sectionOpen && "hidden lg:block")}>
           Your profile, sign-in, notifications and account.
         </p>
       </header>

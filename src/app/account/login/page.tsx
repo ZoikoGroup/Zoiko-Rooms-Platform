@@ -489,6 +489,10 @@ function LoginForm() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Google sign-in cannot run inside the Android app (Google blocks it in app WebViews, and a
+  // sign-in finished in the phone's browser does not reach the app), so the app hides it.
+  const [inAndroidApp, setInAndroidApp] = useState(false);
+  useEffect(() => setInAndroidApp(isAndroidAppUserAgent(navigator.userAgent)), []);
 
   // Already signed in (for example "Sign in to apply" on a shared room link, or the
   // Android app reopening this page): go straight on instead of asking again.
@@ -677,6 +681,8 @@ function LoginForm() {
         </button>
       </form>
 
+      {!inAndroidApp && (
+      <>
       <div className="mt-[16.63px] pb-1 pt-5">
         <div className="flex items-center gap-2.5">
           <span aria-hidden className="h-[0.83px] flex-1 bg-[#dde3ea]" />
@@ -697,6 +703,8 @@ function LoginForm() {
           />
         ))}
       </div>
+      </>
+      )}
 
       <p className="mt-2.5 flex h-[31px] items-end justify-center gap-[6.67px] text-[15px] leading-5 text-[#14213d]">
         <span>New to Zoiko Room?</span>

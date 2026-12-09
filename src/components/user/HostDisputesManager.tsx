@@ -5,7 +5,8 @@ import { Loader } from "@/components/ui/Loader";
 import { DisputeCasesSection } from "@/components/user/DisputeCasePanel";
 import { DisputeCaseRead } from "@/lib/types";
 import { errorMessage, hostDisputes } from "@/lib/user-api";
-import { SectionHeading, Toast, useToast } from "@/components/user/ui";
+import { Toast, useToast } from "@/components/user/ui";
+import { PageTitle } from "@/components/app/ui";
 
 /** ZR-ENG-CLR-010: the host-facing mirror of the Dispute Resolution engine's
  *  renter UI (see RentalsManager.tsx). The backend's host_router is a
@@ -41,10 +42,10 @@ export function HostDisputesManager() {
 
   return (
     <div className="space-y-5">
-      <SectionHeading
-        title="Disputes"
-        subtitle="Claims raised against or by you on a tenancy -- evidence, messages, settlements and outcomes all live here."
-      />
+      <div>
+        <PageTitle title="Disputes" className="font-heading text-base font-bold text-primary-900 dark:text-white" />
+        <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">Claims raised against or by you on a tenancy -- evidence, messages, settlements and outcomes all live here.</p>
+      </div>
 
       <DisputeCasesSection
         client={hostDisputes}

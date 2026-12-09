@@ -1452,10 +1452,11 @@ export function HostingListingsManager() {
       {/* 1. Page Header Section matching Figma Frame */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
         <div className="space-y-1.5">
-          <p className="text-[11px] font-bold text-[#D80B0B] uppercase tracking-widest font-heading">
+          {/* In the app this sits inside the "Manage listings" screen, which has the title. */}
+          <p className="zr-desktop-only text-[11px] font-bold text-[#D80B0B] uppercase tracking-widest font-heading">
             Host workspace
           </p>
-          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0E2F73] dark:text-white leading-tight font-heading">
+          <h1 className="zr-desktop-only text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0E2F73] dark:text-white leading-tight font-heading">
             My Listings
           </h1>
           <p className="text-xs sm:text-sm md:text-base text-slate-500 dark:text-slate-400 font-normal max-w-3xl">
@@ -1490,24 +1491,24 @@ export function HostingListingsManager() {
           type="button"
           onClick={() => setStatusFilter((prev) => (prev === "LIVE" ? "ALL_ACTIVE" : "LIVE"))}
           aria-pressed={statusFilter === "LIVE"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "LIVE"
               ? "border-[#0E2F73] dark:border-sky-400 bg-[#F5F8FE] dark:bg-slate-800"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#E7F8EF] flex items-center justify-center text-[#05603A] font-extrabold text-2xl font-heading shrink-0">
               {metrics.live}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 Live
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Published now</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">Published now</p>
             </div>
           </div>
-          <Eye className="size-4 text-[#05603A] shrink-0 opacity-80 mt-0.5" />
+          <Eye className="absolute right-3.5 top-3.5 size-4 text-[#05603A] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
 
         {/* Card 2: In Progress */}
@@ -1517,26 +1518,26 @@ export function HostingListingsManager() {
             setStatusFilter((prev) => (prev === "IN_PROGRESS" ? "ALL_ACTIVE" : "IN_PROGRESS"))
           }
           aria-pressed={statusFilter === "IN_PROGRESS"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "IN_PROGRESS"
               ? "border-[#0E2F73] dark:border-sky-400 bg-[#F5F8FE] dark:bg-slate-800"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#EEF3FF] flex items-center justify-center text-[#1D3F8F] font-extrabold text-2xl font-heading shrink-0">
               {metrics.inProgress}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 In Progress
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">
                 Review, fee or fixes
               </p>
             </div>
           </div>
-          <PenLine className="size-4 text-[#1D3F8F] shrink-0 opacity-80 mt-0.5" />
+          <PenLine className="absolute right-3.5 top-3.5 size-4 text-[#1D3F8F] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
 
         {/* Card 3: Paused */}
@@ -1544,26 +1545,26 @@ export function HostingListingsManager() {
           type="button"
           onClick={() => setStatusFilter((prev) => (prev === "PAUSED" ? "ALL_ACTIVE" : "PAUSED"))}
           aria-pressed={statusFilter === "PAUSED"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "PAUSED"
               ? "border-[#0E2F73] dark:border-sky-400 bg-[#F5F8FE] dark:bg-slate-800"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#F0F2F6] flex items-center justify-center text-[#344054] font-extrabold text-2xl font-heading shrink-0">
               {metrics.paused}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 Paused
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">
                 Not publicly visible
               </p>
             </div>
           </div>
-          <PauseCircle className="size-4 text-[#344054] shrink-0 opacity-80 mt-0.5" />
+          <PauseCircle className="absolute right-3.5 top-3.5 size-4 text-[#344054] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
 
         {/* Card 4: Action Required */}
@@ -1573,26 +1574,26 @@ export function HostingListingsManager() {
             setStatusFilter((prev) => (prev === "ACTION_REQUIRED" ? "ALL_ACTIVE" : "ACTION_REQUIRED"))
           }
           aria-pressed={statusFilter === "ACTION_REQUIRED"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "ACTION_REQUIRED"
               ? "border-[#B42318] dark:border-red-400 bg-[#FFF7F7] dark:bg-red-950/20"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#FDECEC] flex items-center justify-center text-[#B42318] font-extrabold text-2xl font-heading shrink-0">
               {metrics.actionRequired}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 Action Required
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">
                 Publication blocked
               </p>
             </div>
           </div>
-          <AlertTriangle className="size-4 text-[#B42318] shrink-0 opacity-80 mt-0.5" />
+          <AlertTriangle className="absolute right-3.5 top-3.5 size-4 text-[#B42318] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
       </div>
 

@@ -41,7 +41,7 @@ export function SavedRooms() {
   };
 
   return (
-    <AppScreen title="Saved rooms" subtitle={items && items.length > 0 ? `${items.length} saved ${items.length === 1 ? "room" : "rooms"}` : undefined}>
+    <AppScreen title="Saved rooms" back subtitle={items && items.length > 0 ? `${items.length} saved ${items.length === 1 ? "room" : "rooms"}` : undefined}>
       {error ? (
         <AppError message={error} onRetry={load} />
       ) : !items ? (
