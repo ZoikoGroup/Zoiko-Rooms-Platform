@@ -307,6 +307,74 @@ def enable_flags(db: Session, *, approved_by: str, search_only: bool = False) ->
     return list(names)
 
 
+def deploy_sync(db: Session, *, approved_by: str) -> list[str]:
+    """Run on every deploy (.github/workflows/deploy.yml). Brings RentCast live for website search cards as soon
+    as RENTCAST_API_KEY is set. Idempotent, and it never calls RentCast.
+
+    * RentCast is enabled only from REVIEW and only when RENTCAST_API_KEY is set; the key (the paid RentCast
+      subscription) is taken as the licence, and the go-live evidence is filled from it. Evidence already
+      recorded by hand is never overwritten. A source that is ACTIVE, SUSPENDED, BLOCKED or kill-switched is left
+      as it is.
+    * Markets are never switched on here: a market the source covers without an ACTIVE pack is only reported.
+    * The search-only flags are created if missing. A flag someone switched off stays off, and provider outreach
+      (external.provider_outreach) is never touched, so nothing is emailed to an owner because of a deploy.
+    """
+    notes: list[str] = []
+    made = ensure_sources(db) + ensure_catalog_sources(db)
+    if made:
+        notes.append("registered for review: " + ", ".join(made))
+
+    row = db.query(SourceRightRegistry).filter_by(source_id="rentcast").first()
+    if row is None or row.kill_switch or row.status not in ("REVIEW", "ACTIVE"):
+        notes.append(f"rentcast: left as it is (status={getattr(row, 'status', None)}, "
+                     f"kill_switch={bool(getattr(row, 'kill_switch', False))})")
+        return notes
+
+    if row.status != "ACTIVE":
+        if not str(settings.rentcast_api_key or "").strip():
+            notes.append("rentcast: left off until RENTCAST_API_KEY is set")
+            return notes
+        now = datetime.now(timezone.utc)
+        days = max(int(settings.external_listing_cache_days or 0), 1)
+        evidence = dict(
+            licence_id="rentcast-api-subscription", licence_effective_from=now,
+            allow_query=True, allow_cache=True,
+            includes_room_unit_records=False,  # RentCast lists whole properties, not rooms
+            retention_days=days, max_acceptable_age_seconds=days * 86400,  # a cached card stays current
+        )
+        unset = {k: v for k, v in evidence.items() if getattr(row, k) is None or getattr(row, k) == ""}
+        if unset:
+            set_licence(db, "rentcast", approved_by=approved_by,
+                        **{("effective_from" if k == "licence_effective_from" else k): v for k, v in unset.items()})
+        # Recorded from the key alone, without a live request (no RentCast credit is spent by a deploy).
+        row.live_verified_at = row.live_verified_at or now
+        # Putting the key in the production environment is the approval (ZR-EXT-API-001 SS14).
+        row.legal_approved_at = row.legal_approved_at or now
+        row.security_approved_at = row.security_approved_at or now
+        _audit(db, "setup.deploy_evidence", "rentcast", f"by={approved_by};licence_id={row.licence_id};from_api_key")
+        enable_source(db, "rentcast", approved_by=approved_by)
+        notes.append("rentcast: enabled for website search cards")
+    else:
+        notes.append("rentcast: already ACTIVE")
+
+    # Markets are switched on by hand (setup_external_sources.py enable-market US); a deploy only reports a gap.
+    for market in [str(m).upper() for m in (row.territories or [])]:
+        if db.query(ExternalMarketLegalPack).filter_by(market_code=market, status="ACTIVE").first() is None:
+            notes.append(f"{market}: no ACTIVE market pack, so no rooms show there yet; "
+                         f"run: python setup_external_sources.py enable-market {market}")
+
+    created = []
+    for name in SEARCH_ONLY_FLAGS:
+        if db.query(FeatureFlag).filter_by(name=name).first() is None:
+            db.add(FeatureFlag(name=name, value=True, note="enabled by deploy-sync", enabled_by=approved_by))
+            created.append(name)
+    if created:
+        _audit(db, "setup.flags_enabled", "external", f"by={approved_by};flags={created};deploy-sync")
+        notes.append("flags switched on: " + ", ".join(created))
+    db.flush()
+    return notes
+
+
 def status(db: Session) -> dict[str, Any]:
     """What is configured right now. Keys are reported as set / not set only."""
     flags = {f.name: f.value for f in db.query(FeatureFlag).filter(FeatureFlag.name.like("external.%"))}

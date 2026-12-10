@@ -246,3 +246,65 @@ def test_check_never_returns_the_key(monkeypatch):
 def test_check_refuses_a_source_without_a_live_adapter():
     with pytest.raises(ValueError, match="no live adapter"):
         setup.check_source("made_up")
+
+
+# -- deploy-sync (run by every deploy) ----------------------------------------------------------------------------
+
+_EVIDENCE = dict(rentcast_api_key="k")
+
+
+def _env(monkeypatch, **values):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "environment", "production")  # the go-live evidence check is enforced
+    for key, value in values.items():
+        monkeypatch.setattr(settings, key, value)
+
+
+def _flag_rows(db):
+    from app.models.feature_flag import FeatureFlag
+    return {f.name: f.value for f in db.query(FeatureFlag).filter(FeatureFlag.name.like("external.%"))}
+
+
+def test_deploy_sync_leaves_rentcast_off_without_an_api_key(db_session, monkeypatch):
+    _env(monkeypatch, rentcast_api_key="")
+    notes = setup.deploy_sync(db_session, approved_by=WHO)
+    row = db_session.query(SourceRightRegistry).filter_by(source_id="rentcast").one()
+    assert row.status == "REVIEW" and not row.legal_approved
+    assert any("RENTCAST_API_KEY" in n for n in notes)
+    assert db_session.query(ExternalMarketLegalPack).count() == 0 and _flag_rows(db_session) == {}
+
+
+def test_deploy_sync_enables_rentcast_and_search_flags_but_never_a_market(db_session, monkeypatch):
+    from app.services.source_licence import golive_gaps
+    _env(monkeypatch, **_EVIDENCE)
+    notes = setup.deploy_sync(db_session, approved_by=WHO)
+    row = db_session.query(SourceRightRegistry).filter_by(source_id="rentcast").one()
+    assert row.status == "ACTIVE" and row.display_permitted and golive_gaps(row) == []
+    assert row.licence_id and row.allow_query and row.allow_cache and row.live_verified_at is not None
+    assert row.max_acceptable_age_seconds >= 86400
+    assert db_session.query(ExternalMarketLegalPack).count() == 0  # markets are switched on by hand
+    assert any("enable-market US" in n for n in notes)
+    flags = _flag_rows(db_session)
+    assert flags == {"external.search_fallback": True, "external.public_search_fallback": True}
+    assert "external.provider_outreach" not in flags  # a deploy never turns owner outreach on
+
+
+def test_deploy_sync_is_idempotent_and_keeps_manual_choices(db_session, monkeypatch):
+    from app.models.feature_flag import FeatureFlag
+    _env(monkeypatch, **_EVIDENCE)
+    setup.deploy_sync(db_session, approved_by=WHO)
+    setup.enable_market(db_session, "US", approved_by=WHO)
+    db_session.query(FeatureFlag).filter_by(name="external.public_search_fallback").one().value = False
+    notes = setup.deploy_sync(db_session, approved_by=WHO)
+    assert db_session.query(ExternalMarketLegalPack).filter_by(market_code="US").count() == 1  # pack left as it is
+    assert not any("enable-market" in n for n in notes)
+    assert _flag_rows(db_session)["external.public_search_fallback"] is False  # switched off stays off
+
+
+def test_deploy_sync_never_overrides_a_kill_switch_or_suspension(db_session, monkeypatch):
+    _env(monkeypatch, **_EVIDENCE)
+    setup.ensure_sources(db_session)
+    setup.set_kill_switch(db_session, "rentcast", on=True, approved_by=WHO)
+    setup.deploy_sync(db_session, approved_by=WHO)
+    row = db_session.query(SourceRightRegistry).filter_by(source_id="rentcast").one()
+    assert row.status == "REVIEW" and row.kill_switch
