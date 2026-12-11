@@ -18,6 +18,7 @@
     python setup_external_sources.py verify-chain [--last N]     # tamper check on the audit chain
     python setup_external_sources.py enable-flags                # turn discovery + outreach on
     python setup_external_sources.py enable-flags --search-only  # cards only; nothing is emailed to providers
+    python setup_external_sources.py deploy-sync                 # run by every deploy; see external_setup.deploy_sync
 
 Nothing is on until you run the enable-* commands. Referral fees and billing can
 never be enabled here. API keys live in .env; this only reports whether each is set.
@@ -96,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     lo.add_argument("--show", action="store_true", help="print the owner details in full (default: masked)")
     vc = sub.add_parser("verify-chain", help="check the audit hash chain holding external-search evidence")
     vc.add_argument("--last", type=int, default=None, help="only the most recent N chained rows")
+    sub.add_parser("deploy-sync", help="run by every deploy: enable RentCast search cards from the RENTCAST_LICENCE_* "
+                                       "env evidence; never calls RentCast and never turns on outreach")
     ef = sub.add_parser("enable-flags")
     ef.add_argument("--search-only", action="store_true",
                     help="search and cards only; provider outreach stays off, so nothing is emailed to a provider")
@@ -194,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
             with open(args.file, encoding="utf-8") as fh:
                 pack = setup.set_schedule(db, args.market, json.load(fh), approved_by=who)
             print(f"{pack.market_code}: Schedule A loaded for pack v{pack.version}; agreements can now be sent")
+        elif args.cmd == "deploy-sync":
+            for line in setup.deploy_sync(db, approved_by=who):
+                print("deploy-sync:", line)
         elif args.cmd == "enable-flags":
             print("enabled:", ", ".join(setup.enable_flags(db, approved_by=who, search_only=args.search_only)))
         db.commit()

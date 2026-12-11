@@ -45,6 +45,9 @@ jobs:
             # Face-match models for identity verification (best effort; identity stays "unavailable" without them).
             python download_face_models.py || echo "Face models not downloaded (continuing)"
             alembic upgrade head
+            # Turns RentCast search cards on once RENTCAST_API_KEY is in backend/.env. Never calls RentCast,
+            # never turns on owner outreach, and a problem here must not stop the deploy.
+            python setup_external_sources.py deploy-sync || echo "external deploy-sync failed (continuing)"
             deactivate
             sudo systemctl restart zoiko-rooms-backend
 
