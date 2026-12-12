@@ -22,7 +22,7 @@ import {
 import { dominantCurrency, priceStepsFor } from "@/lib/find-a-room-search";
 import { activeFilterCount, searchRooms, shortDate, stayLabel } from "@/lib/app/discovery-search";
 import { loadDiscoveryData, type DiscoveryData } from "@/lib/app/discovery-api";
-import { ExternalRoomSuggestions } from "@/components/user/ExternalRoomSuggestions";
+import { ExternalRoomsPanel } from "@/components/user/ExternalRoomsPanel";
 import { getCurrentUser } from "@/lib/user-auth";
 import { errorMessage } from "@/lib/user-api";
 import { cn, formatCurrency, todayIsoDate } from "@/lib/utils";
@@ -278,16 +278,15 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
               </div>
             )}
 
-            {/* The same external-rooms search the website shows (RentCast etc.), so a phone sees what a desktop sees. */}
-            {filters.city.trim().length >= 3 &&
-              filters.city.trim().toLowerCase() !== externalCity.trim().toLowerCase() && (
-                <div className="mt-5 flex justify-center">
-                  <AppButton tone="outline" onClick={() => setExternalCity(filters.city.trim())}>
-                    Search other sources for &ldquo;{filters.city.trim()}&rdquo;
-                  </AppButton>
-                </div>
-              )}
-            <ExternalRoomSuggestions compact city={externalCity} displayCurrency={priceCurrency} rates={data.rates} />
+            {/* The same external rooms the desktop page shows: one shared panel for every layout. */}
+            <ExternalRoomsPanel
+              compact
+              query={filters.city}
+              city={externalCity}
+              onSearchCity={setExternalCity}
+              displayCurrency={priceCurrency}
+              rates={data.rates}
+            />
           </>
         )}
       </div>
