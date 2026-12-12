@@ -546,9 +546,9 @@ export function Notice({ children, tone = "info", icon, title }: { children: Rea
   );
 }
 
-export function AppEmpty({ icon, title, text, action }: { icon?: React.ReactNode; title: string; text?: string; action?: React.ReactNode }) {
+export function AppEmpty({ icon, title, text, action, tight }: { icon?: React.ReactNode; title: string; text?: string; action?: React.ReactNode; tight?: boolean }) {
   return (
-    <div className="flex flex-col items-center px-6 py-12 text-center">
+    <div className={`flex flex-col items-center px-6 text-center ${tight ? "py-5" : "py-12"}`}>
       {icon && <IconTile size="lg">{icon}</IconTile>}
       <div className="mt-3 text-[15px] font-bold text-primary-700 dark:text-white">{title}</div>
       {text && <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{text}</p>}

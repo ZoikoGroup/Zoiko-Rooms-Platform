@@ -51,7 +51,7 @@ import {
   submitRentalApplication,
 } from "@/lib/user-api";
 import { useUserSession } from "@/components/user/UserSessionContext";
-import { ExternalRoomSuggestions } from "@/components/user/ExternalRoomSuggestions";
+import { ExternalRoomsPanel } from "@/components/user/ExternalRoomsPanel";
 import { ListingReviews } from "@/components/user/ListingReviews";
 import { AreaDistributionMap, type MapArea } from "@/components/user/AreaDistributionMap";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
@@ -1057,21 +1057,12 @@ export function RentBrowser() {
           {/* ZR-SEARCH-003: only after a genuine zero result, and only if the visitor opts in. */}
           {/* The external rooms have their own filter bar (rent, type, bedrooms, bathrooms, size, age). The filters
               above are for Zoiko Rooms listings only. Changing either never asks a source for anything new. */}
-          {/* Typing alone does not ask other sources about the place; this does. */}
-          {!loadingBackend &&
-            activeLocationQuery.trim().length >= 3 &&
-            activeLocationQuery.trim().toLowerCase() !== externalCity.trim().toLowerCase() && (
-              <button
-                type="button"
-                onClick={() => setExternalCity(activeLocationQuery.trim())}
-                className="mt-6 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-xs font-bold text-[#0E2F73] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
-              >
-                Search other sources for &ldquo;{activeLocationQuery.trim()}&rdquo;
-              </button>
-            )}
+          {/* Typing alone does not ask other sources about the place; the shared panel's button does. */}
           {!loadingBackend && (
-            <ExternalRoomSuggestions
+            <ExternalRoomsPanel
+              query={activeLocationQuery}
               city={externalCity}
+              onSearchCity={setExternalCity}
               displayCurrency={priceCurrency}
               rates={rates?.usdPerUnit ?? null}
             />

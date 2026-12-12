@@ -105,7 +105,10 @@ export function ExternalRoomSuggestions({
   city,
   displayCurrency,
   rates,
+  compact = false,
 }: {
+  /** The phone screen: no card-in-a-card, a heading, and the filters folded behind one button. */
+  compact?: boolean;
   city: string;
   /** The currency the visitor browses in: prices and the price filter are shown in it. */
   displayCurrency?: string | null;
@@ -119,6 +122,7 @@ export function ExternalRoomSuggestions({
   // These filters belong to the external rooms only; the Zoiko Rooms filters above do not touch them.
   const [filterChoice, setFilterChoice] = useState(NO_EXTERNAL_FILTERS);
   const [error, setError] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [active, setActive] = useState<WebsiteExternalCard | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [opportunityId, setOpportunityId] = useState<number | null>(null);
@@ -372,8 +376,15 @@ export function ExternalRoomSuggestions({
   return (
     <section
       aria-label="External room search"
-      className="mt-6 rounded-3xl border border-slate-200 bg-white p-4 text-left sm:p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+      className={
+        compact
+          ? "mt-2 text-left"
+          : "mt-6 rounded-3xl border border-slate-200 bg-white p-4 text-left sm:p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+      }
     >
+      {compact && (searching || result || error) && (
+        <h2 className="mb-2 text-[15px] font-bold text-primary-700 dark:text-white">Rooms from other sources</h2>
+      )}
       {searching && (
         <p role="status" className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
           <Loader2 className="h-4 w-4 animate-spin" /> Checking approved external sources for rooms...
@@ -400,11 +411,25 @@ export function ExternalRoomSuggestions({
 
       {result && result.cards.length > 0 && (
         <>
-          <p className="text-sm text-slate-600 dark:text-slate-400">{COPY["ZR-EXT-003"]}</p>
+          <p className={compact ? "text-xs text-slate-600 dark:text-slate-400" : "text-sm text-slate-600 dark:text-slate-400"}>
+            {COPY["ZR-EXT-003"]}
+          </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400" aria-label="How external rooms are chosen">
             Newest listings first. Rooms advertised for a long time are left out, because they may already be taken.
           </p>
 
+          {compact && (
+            <button
+              type="button"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((o) => !o)}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-white/15 dark:text-slate-200"
+            >
+              {filtersOpen ? "Hide filters" : "Filters"}
+              {filtersActive && !filtersOpen ? " (on)" : ""}
+            </button>
+          )}
+          {(!compact || filtersOpen) && (
           <ExternalRoomFilterBar
             value={filters}
             onChange={(next) => {
@@ -416,6 +441,7 @@ export function ExternalRoomSuggestions({
             states={states}
             city={city}
           />
+          )}
 
           {filtered && filtersActive && (
             <div className="mt-3 space-y-1 text-xs text-slate-600 dark:text-slate-400" aria-label="External room filters">
@@ -501,12 +527,12 @@ export function ExternalRoomSuggestions({
               role="dialog"
               aria-modal="true"
               aria-label={DIALOG_TITLE[phase] ?? "Contact the provider"}
-              className="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 text-left shadow-2xl animate-in fade-in zoom-in-95 duration-150 dark:bg-slate-900"
+              className="relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 text-left shadow-2xl sm:max-h-[90vh] sm:p-6 animate-in fade-in zoom-in-95 duration-150 dark:bg-slate-900"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#D80B0B]">External room</span>
-                  <h3 className="mt-0.5 font-heading text-xl font-extrabold text-[#0E2F73] dark:text-white">
+                  <h3 className="mt-0.5 font-heading text-lg font-extrabold leading-snug sm:text-xl text-[#0E2F73] dark:text-white">
                     {DIALOG_TITLE[phase]}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Your request: {cardTitle(active)}</p>
@@ -515,7 +541,7 @@ export function ExternalRoomSuggestions({
                   type="button"
                   onClick={closeDialog}
                   aria-label="Close"
-                  className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                  className="-m-1 rounded-full p-2.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -544,7 +570,7 @@ export function ExternalRoomSuggestions({
                       maxLength={254}
                       required
                       autoFocus
-                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal dark:border-slate-700 dark:bg-slate-800"
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-base font-normal sm:py-2.5 sm:text-sm dark:border-slate-700 dark:bg-slate-800"
                     />
                   </label>
                   <PhoneInputWithCountry
@@ -568,7 +594,7 @@ export function ExternalRoomSuggestions({
                   <button
                     type="submit"
                     disabled={saving || !accepted || !email.trim()}
-                    className="flex items-center gap-2 rounded-xl bg-[#0E2F73] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0B2560] disabled:opacity-50"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-5 py-3 text-sm font-bold text-white hover:bg-[#0B2560] disabled:opacity-50 sm:w-auto sm:py-2.5 sm:text-xs"
                   >
                     {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     Save and continue
@@ -583,16 +609,16 @@ export function ExternalRoomSuggestions({
                     We have kept your interest. Once you have an account you will pick up right here and choose what to
                     share. Nothing has been sent to the provider.
                   </p>
-                  <div className="flex flex-wrap gap-3">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3">
                     <Link
                       href={`/account/register?next=${returnPath()}&email=${encodeURIComponent(email.trim())}&phone=${encodeURIComponent(phone)}`}
-                      className="rounded-xl bg-[#0E2F73] px-4 py-2 text-xs font-bold text-white hover:bg-[#0B2560]"
+                      className="rounded-xl bg-[#0E2F73] px-4 py-3 text-center text-sm font-bold text-white hover:bg-[#0B2560] sm:py-2 sm:text-xs"
                     >
                       Sign up to create your account
                     </Link>
                     <Link
                       href={`/account/login?next=${returnPath()}`}
-                      className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-[#0E2F73] dark:border-slate-700 dark:text-blue-300"
+                      className="rounded-xl border border-slate-200 px-4 py-3 text-center text-sm font-bold text-[#0E2F73] sm:py-2 sm:text-xs dark:border-slate-700 dark:text-blue-300"
                     >
                       I already have an account
                     </Link>
@@ -607,16 +633,16 @@ export function ExternalRoomSuggestions({
                     Your permission is required before we introduce you to this provider, and that needs a Zoiko Rooms
                     account. Nothing has been shared.
                   </p>
-                  <div className="flex gap-3">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
                     <Link
                       href={`/account/login?next=${returnPath()}`}
-                      className="rounded-xl bg-[#0E2F73] px-4 py-2 text-xs font-bold text-white hover:bg-[#0B2560]"
+                      className="rounded-xl bg-[#0E2F73] px-4 py-3 text-center text-sm font-bold text-white hover:bg-[#0B2560] sm:py-2 sm:text-xs"
                     >
                       Sign in
                     </Link>
                     <Link
                       href={`/account/register?next=${returnPath()}`}
-                      className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-[#0E2F73] dark:border-slate-700 dark:text-blue-300"
+                      className="rounded-xl border border-slate-200 px-4 py-3 text-center text-sm font-bold text-[#0E2F73] sm:py-2 sm:text-xs dark:border-slate-700 dark:text-blue-300"
                     >
                       Create an account
                     </Link>
@@ -727,7 +753,7 @@ export function ExternalRoomSuggestions({
                               type="text"
                               value={details[f.key] ?? ""}
                               onChange={(e) => setDetails((d) => ({ ...d, [f.key]: e.target.value }))}
-                              className="mt-2.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[#0E2F73] focus:ring-2 focus:ring-blue-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              className="mt-2.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base font-normal sm:text-sm text-slate-900 outline-none focus:border-[#0E2F73] focus:ring-2 focus:ring-blue-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                               aria-label={f.label}
                             />
                           )}
@@ -743,7 +769,7 @@ export function ExternalRoomSuggestions({
                       onChange={(e) => setMessage(e.target.value)}
                       maxLength={500}
                       placeholder="Do not include phone numbers or email addresses"
-                      className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-white p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-[#0E2F73] focus:ring-2 focus:ring-blue-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-white p-3 text-base font-normal sm:text-sm normal-case tracking-normal text-slate-900 outline-none focus:border-[#0E2F73] focus:ring-2 focus:ring-blue-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       rows={3}
                     />
                     <span className="mt-1 block text-right text-[11px] font-normal normal-case tracking-normal text-slate-400">
@@ -760,7 +786,7 @@ export function ExternalRoomSuggestions({
                       type="button"
                       onClick={sendRequest}
                       disabled={phase === "sending" || consent.length === 0}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#0B2560] disabled:opacity-50"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-6 py-3 text-sm font-bold text-white hover:bg-[#0B2560] disabled:opacity-50 sm:w-auto sm:py-2.5"
                     >
                       {phase === "sending" && <Loader2 className="h-4 w-4 animate-spin" />}
                       Send request
