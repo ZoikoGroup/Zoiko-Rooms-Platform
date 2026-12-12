@@ -22,6 +22,7 @@ import {
 import { dominantCurrency, priceStepsFor } from "@/lib/find-a-room-search";
 import { activeFilterCount, searchRooms, shortDate, stayLabel } from "@/lib/app/discovery-search";
 import { loadDiscoveryData, type DiscoveryData } from "@/lib/app/discovery-api";
+import { ExternalRoomsPanel } from "@/components/user/ExternalRoomsPanel";
 import { getCurrentUser } from "@/lib/user-auth";
 import { errorMessage } from "@/lib/user-api";
 import { cn, formatCurrency, todayIsoDate } from "@/lib/utils";
@@ -52,6 +53,9 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
   const [sheet, setSheet] = useState<Sheet>(null);
   const [queryInput, setQueryInput] = useState(filters.city);
   const [draft, setDraft] = useState<RoomFilters>(filters);
+  // The place the OTHER sources (RentCast) are asked about. Same rule as the website: it changes only when the visitor
+  // presses Search or taps "Search other sources", never on half-typed words, because each place costs a source request.
+  const [externalCity, setExternalCity] = useState(filters.city);
   const { saved, toggle, error: saveError } = useSavedRooms();
   const nearMe = useNearMe({ lookUpTown: variant === "account" });
 
@@ -141,7 +145,9 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
             className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 px-3 dark:border-white/15"
             onSubmit={(e) => {
               e.preventDefault();
-              update({ ...filters, city: queryInput.trim().slice(0, 120) });
+              const q = queryInput.trim().slice(0, 120);
+              setExternalCity(q);
+              update({ ...filters, city: q });
             }}
           >
             <Search className="h-4 w-4 shrink-0 text-slate-400" />
@@ -159,6 +165,7 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
                 aria-label="Clear search"
                 onClick={() => {
                   setQueryInput("");
+                  setExternalCity("");
                   update({ ...filters, city: "" });
                 }}
                 className="text-accent-600"
@@ -219,6 +226,7 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
             {saveError && <p className="mb-3 text-xs text-accent-600">{saveError}</p>}
             {results.length === 0 ? (
               <AppEmpty
+                tight={filters.city.trim().length >= 3}
                 icon={<SearchX />}
                 title="No rooms match yet"
                 text="Try another place, a later move-in date, or fewer filters."
@@ -269,6 +277,16 @@ export function SearchResults({ variant = "account" }: { variant?: "account" | "
                 ))}
               </div>
             )}
+
+            {/* The same external rooms the desktop page shows: one shared panel for every layout. */}
+            <ExternalRoomsPanel
+              compact
+              query={filters.city}
+              city={externalCity}
+              onSearchCity={setExternalCity}
+              displayCurrency={priceCurrency}
+              rates={data.rates}
+            />
           </>
         )}
       </div>

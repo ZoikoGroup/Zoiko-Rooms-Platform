@@ -128,7 +128,7 @@ export function ExternalRoomCard({
       className="group grid grid-cols-1 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs transition-all hover:border-slate-300 hover:shadow-md sm:grid-cols-[210px_1fr] dark:border-slate-800 dark:bg-slate-900"
     >
       {/* Photo section (same panel as a Zoiko Rooms card; a quiet placeholder when the source sent no photo) */}
-      <div className="relative min-h-[160px] overflow-hidden bg-slate-100 sm:min-h-[220px] dark:bg-slate-800">
+      <div className={`relative overflow-hidden bg-slate-100 sm:min-h-[220px] dark:bg-slate-800 ${photo ? "min-h-[160px]" : "min-h-[52px]"}`}>
         {photo ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -142,7 +142,7 @@ export function ExternalRoomCard({
           <div
             aria-label="No photo provided by the source"
             role="img"
-            className="flex h-full min-h-[160px] w-full flex-col items-center justify-center gap-1.5 text-slate-400 sm:min-h-[220px]"
+            className="flex h-full min-h-[52px] w-full flex-row items-center justify-center gap-2 text-slate-400 sm:min-h-[220px] sm:flex-col sm:gap-1.5"
           >
             <ImageOff className="h-6 w-6" />
             <span className="text-[11px] font-semibold">No photos from the source</span>
