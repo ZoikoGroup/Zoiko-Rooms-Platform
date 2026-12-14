@@ -29,8 +29,30 @@ _MIN_SCORE = 0.0
 _WORD_RE = re.compile(r"[a-z0-9]{2,}")
 
 
+_STOPWORDS = frozenset(
+    "a an and are as at be but by can do does for from has have how i if in is it its "
+    "me my of on or our so than that the their them then there these they this to us "
+    "was we what when where which who why will with you your about get tell explain "
+    "please mean means define meaning".split()
+)
+
+
+def _stem(word: str) -> str:
+    """Cheap plural folding so 'application' matches 'applications'."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
 def _keywords(query: str) -> list[str]:
-    return _WORD_RE.findall((query or "").lower())
+    """Tokenise a query, dropping stopwords so 'what is X' only matches on X.
+
+    Falls back to the raw tokens when every word is a stopword."""
+    tokens = _WORD_RE.findall((query or "").lower())
+    kept = [t for t in tokens if t not in _STOPWORDS]
+    return [_stem(t) for t in (kept or tokens)]
 
 
 @dataclass(frozen=True)
@@ -84,7 +106,7 @@ def _eligible_filter(cursor_date: date | None = None, access_classes: Iterable[s
 
 def _score_chunk(chunk: KbChunk, keywords: list[str]) -> float:
     haystack = chunk.content_search or ""
-    words = set(_WORD_RE.findall(haystack))
+    words = {_stem(w) for w in _WORD_RE.findall(haystack)}
     if not keywords:
         return 0.0
     hits = sum(1 for kw in keywords if kw in words)

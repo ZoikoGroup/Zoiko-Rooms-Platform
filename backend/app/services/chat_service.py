@@ -1300,6 +1300,33 @@ def stream_assistant_reply(
                 }
             )
 
+    # The model sometimes ends a turn with no text (for example after only calling tools). Ask once
+    # more, without tools, for the answer so the user never gets a silent, empty reply.
+    if not any(b["type"] == "text" and b["text"].strip() for b in collected_blocks):
+        logger.warning("chatbot: empty assistant reply; retrying once without tools")
+        retry_guard = StreamSanitizer()
+        retry_parts: list[str] = []
+        retry_stream = _open_stream(
+            client,
+            model=settings.groq_model,
+            messages=[*messages, {"role": "user", "content": "Please answer my last question in text."}],
+            max_tokens=1024,
+            stream=True,
+        )
+        for chunk in retry_stream:
+            choice = chunk.choices[0] if chunk.choices else None
+            if choice is None or not (choice.delta and choice.delta.content):
+                continue
+            retry_parts.append(choice.delta.content)
+            safe = retry_guard.feed(choice.delta.content)
+            if safe:
+                yield "text", {"text": safe}
+        retry_tail = retry_guard.flush()
+        if retry_tail:
+            yield "text", {"text": retry_tail}
+        if "".join(retry_parts).strip():
+            collected_blocks.append({"type": "text", "text": "".join(retry_parts)})
+
     # Deterministic "no determinations" output check (ZR-AI-PG-001 §8/§9.3).
     # If the assembled response asserts an authoritative decision, append a
     # corrective notice block and flag it so the route can audit the event.
