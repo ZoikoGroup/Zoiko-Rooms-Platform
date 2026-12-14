@@ -1,5 +1,7 @@
 "use client";
 
+import { AppAuthFrame } from "@/components/app/entry/AppAuthFrame";
+import { useAppView } from "@/lib/app-view";
 import { use, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,6 +10,8 @@ import { Logo } from "@/components/ui/Logo";
 import { Button } from "@/components/ui/Button";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { resetPassword } from "@/lib/user-auth";
+import { PasswordChecklist } from "@/components/ui/PasswordChecklist";
+import { passwordProblems, weakPasswordMessage } from "@/lib/password-policy";
 import { errorMessage } from "@/lib/user-api";
 
 export default function ResetPasswordPage({
@@ -31,8 +35,8 @@ export default function ResetPasswordPage({
       setError("This reset link is missing its token. Request a new one.");
       return;
     }
-    if (newPassword.length < 8) {
-      setError("Password must be at least 8 characters.");
+    if (passwordProblems(newPassword).length > 0) {
+      setError(weakPasswordMessage(newPassword));
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -51,19 +55,9 @@ export default function ResetPasswordPage({
     }
   }
 
-  return (
-    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-primary-900 px-4 py-12 sm:px-8">
-      <div className="bg-noise pointer-events-none absolute inset-0 opacity-30" />
-      <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
-        <ThemeToggle className="text-primary-200 hover:bg-white/10 hover:text-white" />
-      </div>
-
-      <div className="relative w-full max-w-md">
-        <div className="mb-8 flex flex-col items-center gap-4 animate-fade-up">
-          <Logo variant="light" href="/account/login" />
-        </div>
-
-        <div className="animate-scale-in stagger-1 rounded-3xl bg-white p-8 shadow-2xl shadow-black/30 ring-1 ring-white/10 sm:p-10 dark:bg-slate-900">
+  const { appView } = useAppView();
+  const card = (
+    <>
           {done ? (
             <div className="text-center">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 dark:bg-emerald-500/10">
@@ -98,7 +92,7 @@ export default function ResetPasswordPage({
               <h2 className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white">
                 Choose a new password
               </h2>
-              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Use at least 8 characters.</p>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Choose a strong password you don&apos;t use anywhere else.</p>
 
               <form onSubmit={handleSubmit} className="mt-7 space-y-4">
                 <label className="block">
@@ -111,7 +105,7 @@ export default function ResetPasswordPage({
                       type={showPassword ? "text" : "password"}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="At least 8 characters"
+                      placeholder="Create a strong password"
                       autoComplete="new-password"
                       className="w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100"
                     />
@@ -125,6 +119,8 @@ export default function ResetPasswordPage({
                     </button>
                   </div>
                 </label>
+
+                <PasswordChecklist password={newPassword} />
 
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -154,6 +150,27 @@ export default function ResetPasswordPage({
               </form>
             </>
           )}
+    </>
+  );
+  if (appView) {
+    // Phone / Android app: the client's app style around the same form.
+    return <AppAuthFrame active="none">{card}</AppAuthFrame>;
+  }
+
+  return (
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-primary-900 px-4 py-12 sm:px-8">
+      <div className="bg-noise pointer-events-none absolute inset-0 opacity-30" />
+      <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
+        <ThemeToggle className="text-primary-200 hover:bg-white/10 hover:text-white" />
+      </div>
+
+      <div className="relative w-full max-w-md">
+        <div className="mb-8 flex flex-col items-center gap-4 animate-fade-up">
+          <Logo variant="light" href="/account/login" />
+        </div>
+
+        <div className="animate-scale-in stagger-1 rounded-3xl bg-white p-8 shadow-2xl shadow-black/30 ring-1 ring-white/10 sm:p-10 dark:bg-slate-900">
+          {card}
         </div>
       </div>
     </main>

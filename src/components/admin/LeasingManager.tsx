@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ListSearchInput, matchesQuery } from "@/components/admin/ListSearchInput";
 import {
   CheckCircle2,
   ClipboardList,
@@ -14,7 +16,6 @@ import {
 } from "lucide-react";
 import {
   ActivationGateStatus,
-  AdminRole,
   AdminUserSummary,
   Application,
   DisclosureRequirement,
@@ -27,7 +28,6 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { ApiError, apiClientFetch } from "@/lib/api-client";
-import { getCurrentAdmin } from "@/lib/auth";
 import { agreementStatusLabel, agreementStatusTone, offerStatusLabel, offerStatusTone } from "@/lib/status";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
@@ -46,10 +46,13 @@ function applicationDisplay(application: Application): { label: string; tone: "w
 
 export function LeasingManager() {
   const [applications, setApplications] = useState<Application[]>([]);
+  // A global-search result links here with ?q=<guest name>.
+  const searchParams = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
+  const visibleApplications = applications.filter((a) => matchesQuery(query, a.guestName, a.guestEmail, a.listingName));
   const [publishedListings, setPublishedListings] = useState<Listing[]>([]);
   const [listingsById, setListingsById] = useState<Record<string, Listing>>({});
   const [ownerNamesById, setOwnerNamesById] = useState<Record<number, string>>({});
-  const [role, setRole] = useState<AdminRole | null>(null);
   const [toast, setToast] = useState("");
   const [termsOfferId, setTermsOfferId] = useState<number | null>(null);
   const [termsListingId, setTermsListingId] = useState<string | null>(null);
@@ -88,8 +91,6 @@ export function LeasingManager() {
 
   const loadApplications = useCallback(async () => {
     try {
-      const admin = await getCurrentAdmin();
-      setRole(admin?.role ?? null);
       const [applicationsData, listingsData, occupanciesData] = await Promise.all([
         apiClientFetch<Application[]>("/api/leasing/applications"),
         apiClientFetch<Listing[]>("/api/listings"),
@@ -100,15 +101,12 @@ export function LeasingManager() {
       setListingsById(Object.fromEntries(listingsData.map((l) => [l.id, l])));
       setOccupancyByOfferId(Object.fromEntries(occupanciesData.map((o) => [o.offerId, o])));
 
-      // Owner/host names -- /api/admin-users is super_admin-only, so a regular
-      // admin falls back to "Owner #<id>" below rather than erroring on this fetch.
-      if (admin?.role === "super_admin") {
-        try {
-          const owners = await apiClientFetch<AdminUserSummary[]>("/api/admin-users");
-          setOwnerNamesById(Object.fromEntries(owners.map((o) => [o.id, o.fullName])));
-        } catch {
-          // Non-fatal -- host names just won't resolve.
-        }
+      // Owner/host names
+      try {
+        const owners = await apiClientFetch<AdminUserSummary[]>("/api/admin-users");
+        setOwnerNamesById(Object.fromEntries(owners.map((o) => [o.id, o.fullName])));
+      } catch {
+        // Non-fatal -- host names just won't resolve.
       }
     } catch {
       showToast("Failed to load applications");
@@ -495,7 +493,9 @@ export function LeasingManager() {
         </Button>
       </div>
 
-      {applications.map((application) => {
+      <ListSearchInput value={query} onChange={setQuery} placeholder="Search applications by renter or listing" />
+
+      {visibleApplications.map((application) => {
         const latestDecision = application.decisions[application.decisions.length - 1];
         const offer = application.offer;
         const agreement = offer?.agreement;
@@ -720,7 +720,7 @@ export function LeasingManager() {
                       {expandedDisclosuresAgreementId === agreement.id ? "Hide Disclosures" : "Disclosures"}
                     </Button>
                   )}
-                  {role === "super_admin" && agreement.status === "SIGNED" && (
+                  {agreement.status === "SIGNED" && (
                     <Button size="sm" variant="outline" onClick={() => openLegalOrder(agreement.id)}>
                       Legal Order Change
                     </Button>
@@ -764,6 +764,9 @@ export function LeasingManager() {
 
       {applications.length === 0 && (
         <p className="py-10 text-center text-sm text-slate-400 dark:text-slate-400">No applications yet.</p>
+      )}
+      {applications.length > 0 && visibleApplications.length === 0 && (
+        <p className="py-10 text-center text-sm text-slate-400 dark:text-slate-400">No applications match &ldquo;{query.trim()}&rdquo;.</p>
       )}
 
       <Modal

@@ -10,6 +10,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 # Placeholder secrets that must never be used beyond local development. If
 # ENVIRONMENT=production is set alongside any of these, the app refuses to boot.
 PLACEHOLDER_JWT_SECRETS = ("dev-secret-change-me", "change-me", "changeme", "secret")
+# The live site. Production email buttons fall back to it if no public https address is configured.
+PRODUCTION_SITE_URL = "https://app.zoikorooms.com"
+
 PLACEHOLDER_PASSWORDS = ("change-this-password", "change-me", "changeme", "password", "password123")
 # A real, valid Fernet key (unlike JWT_SECRET/SEED_ADMIN_PASSWORD's plain
 # placeholder strings, Fernet requires exactly 32 url-safe base64 bytes --
@@ -47,6 +50,9 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-me"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
+    # "Remember me" on the customer sign-in page (and the Android app): how long that
+    # session lasts. Still ended early by a password change or "sign out other sessions".
+    user_remember_days: int = 30
     # ZR-PAY-LINK-003 Section 8.1: "Sensitive financial fields are encrypted
     # and masked" -- the key for app/core/field_encryption.py's Fernet
     # helper (RentalPaymentInstruction.encrypted_bank_details, the first
@@ -55,38 +61,18 @@ class Settings(BaseSettings):
     # `python -c "from cryptography.fernet import Fernet;
     # print(Fernet.generate_key().decode())"` for any real deployment.
     field_encryption_key: str = DEV_FIELD_ENCRYPTION_KEY
-    # ZR-IDV-ADR-001: Veriff, the primary identity provider (Document + Selfie
-    # IDV). Credentials come only from the environment / secret store -- a
-    # separate integration per environment, rotated without code changes,
-    # never sent to a browser or app. Blank = Veriff not configured.
-    veriff_api_key: str = ""
-    veriff_shared_secret: str = ""
-    veriff_base_url: str = "https://stationapi.veriff.com"
-    # Non-secret label for which integration this is ("sandbox" / "production").
-    veriff_integration_id: str = "sandbox"
-    veriff_timeout_seconds: float = 10.0
-    # Hosted sessions with no decision after this long are reconciled against
-    # Veriff's decision API (Section 8 / 13).
-    veriff_reconcile_after_minutes: int = 60
-    # Which result webhook the contracted Veriff plan provides (ADR Section 2):
-    # "decision" (Plus / Premium -- Decision Webhook) or "full_auto" (Essential).
-    veriff_plan: str = "decision"
-    # Optional extra control on the Veriff webhooks (ADR Section 8): comma-
-    # separated IPs / CIDR ranges Veriff publishes. Blank = no IP filter. It
-    # never replaces the HMAC check -- both must pass.
-    veriff_webhook_allowed_ips: str = ""
-    # How many reverse proxies sit in front of the API and append to
-    # X-Forwarded-For. 0 = use the direct peer address. Only used for the
-    # allow-list above, so the caller's address can't be spoofed by a header.
-    veriff_webhook_trusted_proxy_hops: int = 0
-    # Contracted price per Veriff session, for the cost-per-verification
-    # metric (ADR Section 14). 0 = not reported.
-    veriff_cost_per_session: float = 0.0
-    veriff_cost_currency: str = "EUR"
-    # (The webhook URLs on the readiness page are built from public_api_url.)
+    # Identity verification is a face match run on this server (services/identity/face_match.py): the selfie is
+    # compared with the face on the uploaded identity document. Same-person scores are cosine similarities
+    # (OpenCV SFace): at or above `face_match_pass` the identity is verified; below `face_match_fail` the faces are
+    # clearly different (declined); in between the person is asked to retake the photos. Calibrate on your own
+    # photos: a genuine selfie against a small printed ID photo commonly scores 0.4-0.6.
+    face_match_pass: float = 0.40
+    face_match_fail: float = 0.25
+    # ONNX models (run `python download_face_models.py`); relative paths are from the backend folder.
+    face_detector_model: str = "models/yunet.onnx"
+    face_recognizer_model: str = "models/sface.onnx"
     # Provider written into new country packs; packs are edited afterwards.
-    # Veriff is the only identity provider (no manual or built-in route).
-    identity_default_provider: str = "veriff"
+    identity_default_provider: str = "face_match"
     # Comma-separated allow-list. Includes the authenticated platform frontend
     # and the public marketing site (local dev + deployed) so the anonymous
     # assistant widget can call /api/public/assistant cross-origin.
@@ -171,6 +157,20 @@ class Settings(BaseSettings):
     support_upload_dir: str = "secure_uploads/support"
     avatar_upload_dir: str = "secure_uploads/avatars"
     email_change_token_expire_minutes: int = 60
+    # The confirm-your-email link sent at signup (crud/user_settings.py).
+    email_confirm_token_expire_minutes: int = 1440
+    # Dashboard revenue is reported in one currency (services/fx.py). Rates are
+    # "1 unit of <currency> = N US dollars", set by hand -- never fetched --
+    # so totals are stable and auditable. Override in .env as JSON, e.g.
+    # FX_RATES_TO_USD={"GBP": 1.27, "INR": 0.012}, and record the date the
+    # rates were taken in FX_RATES_AS_OF. The defaults are approximate and
+    # cover every currency a listing can use (models/listing.py
+    # SUPPORTED_CURRENCIES -- tests/test_fx.py keeps the two in step).
+    fx_rates_to_usd: dict[str, float] = {
+        "USD": 1.0, "GBP": 1.27, "EUR": 1.08, "INR": 0.012, "AUD": 0.66, "CAD": 0.73, "AED": 0.27, "SGD": 0.74,
+        "NZD": 0.60,
+    }
+    fx_rates_as_of: str = ""
     evidence_document_max_size_mb: int = 10
     # ZR-ENG-CLR-010 Section 20: "Maker-checker: Mandatory above configured
     # thresholds or for safety/legal/manual override cases." A reasonable
@@ -239,6 +239,29 @@ class Settings(BaseSettings):
     dispute_financial_hold_default_review_days: int = 30
 
     frontend_url: str = "http://localhost:3000"
+    # Site address put in links inside emails (password reset, confirmations, "open the website"
+    # buttons). Empty = the live site (app.zoikorooms.com). Kept apart from frontend_url because that one is also where
+    # Stripe sends people back to, which has to stay on the machine running the app.
+    public_site_url: str = ""
+    # Indicative exchange-rate overrides for the Find a Room price filter (see app/core/fx.py):
+    # a JSON object of US dollars per unit, e.g. {"GBP": 1.31, "INR": 0.0118}. Empty = built-in defaults.
+    fx_rates_json: str = ""
+    # When those rates were last checked, shown to visitors (free text, e.g. "2026-10-29").
+    fx_rates_as_of: str = ""
+    # Find a Room price filter: where to look up a visitor's country from their IP when the host/CDN sends no
+    # country header (see app/core/visitor_currency.py). "{ip}" is replaced; the response must be the plain
+    # 2-letter country code. The visitor's IP is sent to this service -- set it empty to switch lookups off
+    # (the browser's language region is then used instead).
+    ip_geolocation_url: str = "https://ipapi.co/{ip}/country/"
+    # Tried when the first lookup fails. Plain 2-letter code or JSON with country / country_code / countryCode.
+    ip_geolocation_fallback_url: str = "https://api.country.is/{ip}"
+    # Offline IP -> country database (DB-IP Lite, CC BY 4.0 -- needs the attribution link shown on the Find a
+    # Room page). Checked BEFORE any online lookup, so the visitor's IP stays on our server. Download/refresh it
+    # with `python update_geoip.py`; if the file is missing the online lookups are used instead.
+    geoip_database_path: str = "data/geoip/dbip-country-lite.mmdb"
+    # Live indicative exchange rates for the price filter (Frankfurter, then open.er-api.com). Off = built-in table.
+    fx_live_enabled: bool = True
+    fx_live_refresh_hours: int = 12
     password_reset_token_expire_minutes: int = 30
 
     llm_provider: str = "groq"
@@ -252,6 +275,18 @@ class Settings(BaseSettings):
     # safe for every environment that hasn't explicitly opted in. Set to "smtp" in
     # production to actually send mail; see app/core/mailer.py.
     email_provider: str = "file"
+    # Phone push alerts for the mobile apps (services/push.py). "off" (default) sends
+    # nothing; "expo" sends through Expo's push service (Expo app); "fcm" through
+    # Firebase Cloud Messaging (Capacitor Android app); "both" uses each phone's own kind.
+    # EXPO_PUSH_ACCESS_TOKEN is optional (only if "enhanced push security" is on for the
+    # Expo project) and secret.
+    push_provider: str = "off"
+    expo_push_access_token: str = ""
+    # Firebase: the project id, and the service account key (Firebase console > Project
+    # settings > Service accounts > Generate new private key) as a file path or the JSON
+    # itself. Secret: keep it out of the repository.
+    fcm_project_id: str = ""
+    fcm_service_account: str = ""
     email_from: str = "Zoiko Rooms <no-reply@zoikorooms.com>"
     smtp_host: str = ""
     smtp_port: int = 587
@@ -294,31 +329,103 @@ class Settings(BaseSettings):
     # (services/external_providers.py). A key only makes the adapter callable:
     # listings are fetched only when the source's Source Rights Registry row is
     # ACTIVE + legal/security approved and external.search_fallback is on.
-    # RentCast (US, source_id "rentcast"): free plan is 50 requests/month.
+    # RentCast (US, source_id "rentcast"): Foundation plan is 1,000 requests/month.
     rentcast_api_key: str = ""
+    # RentCast's Foundation plan: 1,000 requests a month, then a per-request overage fee. The app stops
+    # calling it at this many (a margin under 1,000 for manual checks). 0 = no cap.
+    rentcast_monthly_request_cap: int = 950
     rentcast_api_url: str = "https://api.rentcast.io/v1/listings/rental/long-term"
+    # True = never call RentCast; show the listings typed into rentcast_manual_file instead.
+    rentcast_manual_mode: bool = False
+    rentcast_manual_file: str = "data/rentcast_manual.json"
+    # Rooms a search fetched from a source API are kept in the database this many days and shown again to
+    # later searches without a new request (each card says when it was last checked). 0 = off.
+    external_listing_cache_days: int = 10
+    # A visitor who clicks "interested" on an external room before they have an account leaves an email and phone
+    # (with a plain notice) so the request can continue once they sign up. Kept encrypted for this many days, wiped
+    # the moment it is linked to their account, and nothing goes to the provider until they sign in and consent.
+    external_interest_capture_enabled: bool = True
+    external_interest_ttl_days: int = 7
+    external_interest_rate_limit_max: int = 10  # captures per visitor address per hour
+    # Owner lookup (RentCast /v1/properties, one request per address, same monthly cap as listings).
+    # OFF by default: owner names and mailing addresses are personal data and need Legal's sign-off.
+    rentcast_owner_lookup_enabled: bool = False
+    rentcast_properties_url: str = "https://api.rentcast.io/v1/properties"
+    # How long a stored owner answer (including "RentCast has no owner for this address") is reused.
+    external_owner_cache_days: int = 30
     # Domain (Australia, source_id "domain_au"): terms require attribution and
     # a link to the original listing, so it is registered for internal
     # opportunities only unless Legal approves masked display.
     domain_api_key: str = ""
     domain_api_url: str = "https://api.domain.com.au/v1/listings/residential/_search"
-    # Brave Search API (source_id "brave_web"): finds listings only on websites
-    # that are approved PUBLIC_FETCH registry sources (site_domain). Free plan
-    # includes monthly credits; search attribution required.
-    brave_search_api_key: str = ""
-    brave_search_api_url: str = "https://api.search.brave.com/res/v1/web/search"
-    # Parallel Search API (source_id "parallel_web"), same approved-sites-only
-    # rule as Brave. Free plan: monthly credits.
-    parallel_api_key: str = ""
-    parallel_search_api_url: str = "https://api.parallel.ai/v1/search"
-    # TinyFish Search API (source_id "tinyfish_web"), same approved-sites-only
-    # rule. Free up to 12,000 searches a day.
-    tinyfish_api_key: str = ""
-    tinyfish_search_api_url: str = "https://api.search.tinyfish.ai"
-    # "parallel" | "tinyfish" | "brave"; empty = the first provider with a key
-    # (Parallel, TinyFish, then Brave).
-    web_search_provider: str = ""
+    # Trade Me (New Zealand, source_id "trademe_nz"), ZR-EXT-API-001 SS4.7: Flatmates search.
+    # Its standard developer terms restrict marketing, combining and resale, so this adapter
+    # cannot be enabled until a written commercial exception is recorded (set-licence --contract-ref).
+    trademe_consumer_key: str = ""
+    trademe_consumer_secret: str = ""
+    trademe_api_url: str = "https://api.trademe.co.nz/v1/Search/Flatmates.json"
     external_listing_timeout_seconds: float = 8.0
+    # ZR-EXT-API-001: the website shows external candidates only when they are room-level
+    # (room, bed space, shared room). Whole-property adverts are not rooms (SR-04).
+    external_website_room_scope_only: bool = True
+    # ZR-EXT-DQ-001 SS1.2 P0 kill switch. RentCast lists whole properties found advertised as active; they are
+    # not verified, available rooms. While this is False no RentCast card is shown on the website (the adapter
+    # stays available to internal workflows). Turn on only after display rights and disclosure UX are cleared.
+    rentcast_public_external_cards_enabled: bool = False
+    # ZR-EXT-OC-002 Appendix A: every one of these is FALSE until its prerequisite is met and recorded.
+    external_provider_outreach_enabled: bool = False   # source rights + approved market contact policy + suppression
+    rentcast_outreach_enabled: bool = False            # RentCast contract/contact rights approved
+    partner_onboarding_enabled: bool = False           # identity/KYB, scoped authority and support process released
+    renter_prospect_disclosure_enabled: bool = False   # decision point + consent UX + delivery receipts + QA signoff
+    partner_secure_inbox_enabled: bool = False         # ABAC, revocation-aware retrieval, security review
+    # One initial invitation per counterparty in this many days (SS5.2 proposed cap; not a legal safe harbour).
+    external_outreach_contact_cap: int = 1
+    # How long a provider's portal session lasts after they open their one-time invitation link.
+    provider_session_ttl_hours: int = 24
+    # A renter must have signed in this recently to authorize or release a disclosure (step-up, SS9.2).
+    step_up_max_age_seconds: int = 600
+    external_outreach_cap_window_days: int = 30
+    # Outreach message templates Legal has approved (comma separated versions).
+    approved_outreach_template_versions: str = "ZR-OUTREACH-2.0,ZR-LISTING-INVITE-1.0"
+    # ZR-EXT-DQ-001 SS9.3: Zoiko Rooms charges only its Listing Fee. Any introduction / referral / fee-sharing
+    # model for external inventory stays off in every environment until Legal, Finance and the Founder approve it.
+    external_partner_fee_sharing_enabled: bool = False
+    # ZR-EXT-GATE-003: when on, an external source is shown only while an enabling certification for its exact
+    # market and capability exists (default DENY). Off keeps today's behaviour (the source registry and the
+    # kill switches alone decide) so nothing disappears before certifications are recorded; turn it on at go-live.
+    external_require_certification: bool = False
+    # Sign in with Google (OAuth 2.0 web client from Google Cloud Console). Empty = the button reports "not set up".
+    # The redirect URI to register with Google is {PUBLIC_API_URL}/api/users/oauth/google/callback.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    # ZR-EXT-DQ-001 SS7.1: a source's own coordinates and the address geocode may differ by this much before the
+    # candidate's location is flagged CONFLICT (a proposed default, to be tuned per market).
+    external_location_outlier_meters: int = 500
+    # ZR-EXT-DQ-001 SS8.1: a provider's "this room is available" confirmation is only good for this long
+    # (a proposed default, tuned from measured false-availability). After it, availability is "not confirmed".
+    external_availability_confirmation_ttl_seconds: int = 1800
+    # A room that has been advertised longer than this many days is not shown: the longer it has been up, the more
+    # likely it has already been taken. The source's "days on market" is topped up by how long ago we fetched it, so
+    # a stored room does not look younger than it is. 0 = no limit. The rooms stay stored; they are only not shown.
+    external_max_days_on_market: int = 60
+    # When True, a room is shown only if we can actually reach someone about it: the advertiser gave an email, or the
+    # property records name an owner with a mailing address. OFF by default: owners are found one zip code at a time
+    # (about 3 requests per new city) and in testing almost none matched, so it spent requests and showed nothing.
+    # With it off, a city search costs 1 request and the owner is looked up only when a customer is interested.
+    external_require_reachable: bool = False
+    # Owners are found with one property-records request per zip code (up to 500 properties), spent only on rooms that
+    # passed every other rule. This is the most requests one search may make for that; the rest stay unchecked (hidden).
+    external_owner_precheck_max_requests: int = 3
+    # Shared secret for operator-only external-source calls (reconcile). Empty = those routes are off.
+    source_operator_token: str = ""
+    # E-signature for provider agreements (ZR-PARTNER-001 SS9). Provider-neutral:
+    # esign_provider names the adapter ("" = none, nothing is ever sent for signing),
+    # esign_api_url / esign_api_key reach it, and esign_webhook_secret verifies the
+    # signed callback that is the ONLY thing that can execute an agreement.
+    esign_provider: str = ""
+    esign_api_url: str = ""
+    esign_api_key: str = ""
+    esign_webhook_secret: str = ""
     # Partner feed pulls (services/feed_sync.py): UK BLM, US RESO Web API, or
     # Zoiko Rooms' simple CSV/JSON format, configured per registry row.
     partner_feed_timeout_seconds: float = 30.0
@@ -412,6 +519,18 @@ class Settings(BaseSettings):
     payment_receipt_authority_required: bool = True
 
     @property
+    def email_site_url(self) -> str:
+        """Base address for links written into emails, no trailing slash.
+
+        Always the live site (app.zoikorooms.com), in every environment -- an email is read away from the
+        machine that sent it, so a localhost link is never useful. Only an explicit PUBLIC_SITE_URL that is a
+        public https address (e.g. a staging site) overrides it; FRONTEND_URL is never used for emails."""
+        url = self.public_site_url.strip().rstrip("/")
+        if url.startswith("https://") and "localhost" not in url and "127.0.0.1" not in url:
+            return url
+        return PRODUCTION_SITE_URL
+
+    @property
     def is_production(self) -> bool:
         return self.environment.strip().lower() == "production"
 
@@ -446,20 +565,44 @@ class Settings(BaseSettings):
             logger.warning("stripe (test mode, not enforced): %s", gap)
         return []
 
-    @field_validator("veriff_api_key", "veriff_shared_secret", "google_maps_api_key", "mapbox_access_token",
-                     "here_api_key", "public_search_service_token", "parallel_api_key", "tinyfish_api_key",
-                     "brave_search_api_key", "rentcast_api_key", "domain_api_key", mode="before")
+    @field_validator("identity_default_provider", mode="before")
+    @classmethod
+    def _identity_provider_is_always_face_match(cls, _value):
+        """Face match is the only identity provider. An old server .env that still says IDENTITY_DEFAULT_PROVIDER=veriff
+        must not stop the app from booting (it did: production refused to start and the deploy failed)."""
+        return "face_match"
+
+    @field_validator("google_maps_api_key", "mapbox_access_token",
+                     "here_api_key", "public_search_service_token", "source_operator_token", "trademe_consumer_key", "trademe_consumer_secret", "rentcast_api_key", "domain_api_key",
+                     "esign_api_key", "esign_webhook_secret", "google_oauth_client_id", "google_oauth_client_secret", mode="before")
     @classmethod
     def _strip_secret(cls, value):
         """Stray whitespace around a key (e.g. in .env) is never part of it;
         a blank-only value means "not configured"."""
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("email_provider", mode="before")
+    @classmethod
+    def _normalize_email_provider(cls, value):
+        """"SMTP", " smtp " etc. mean smtp. Anything other than file/smtp is a typo
+        that would otherwise silently fall back to the file outbox and send nothing."""
+        normalized = (value or "file").strip().lower() if isinstance(value, str) else value
+        if normalized not in ("file", "smtp"):
+            raise ValueError(f'EMAIL_PROVIDER must be "file" or "smtp", got {value!r}')
+        return normalized
+
     @model_validator(mode="after")
     def _validate_production(self) -> "Settings":
         if not self.is_production:
             return self
         problems: list[str] = []
+        # With EMAIL_PROVIDER=file every email (signup confirmation, password
+        # reset, alerts...) is written to the server's dev_mail_outbox/ and
+        # reported as delivered -- users silently receive nothing.
+        if self.email_provider != "smtp":
+            problems.append('EMAIL_PROVIDER must be "smtp" in production -- "file" never sends email to users')
+        elif not (self.smtp_host and self.smtp_username and self.smtp_password):
+            problems.append("SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD must be set when EMAIL_PROVIDER=smtp")
         if not self.cookie_secure:
             problems.append("COOKIE_SECURE must be true in production")
         if not self.jwt_secret or self.jwt_secret.strip().lower() in PLACEHOLDER_JWT_SECRETS:
@@ -482,6 +625,16 @@ class Settings(BaseSettings):
         for flag in RENTAL_MONEY_MOVEMENT_FLAGS:
             if getattr(self, flag):
                 problems.append(f"{flag.upper()} must be false -- Zoiko Rooms never moves rental money (ZR-PAY-CFG-001)")
+        if self.external_partner_fee_sharing_enabled:
+            problems.append("EXTERNAL_PARTNER_FEE_SHARING_ENABLED must be false until Legal, Finance and the Founder approve it (ZR-EXT-DQ-001 SS9.3)")
+        if self.google_oauth_client_id or self.google_oauth_client_secret:
+            # Sign in with Google: Google only sends people back to a registered https address, and the person is sent on
+            # to the site afterwards, so both must be the real public https addresses.
+            if not (self.google_oauth_client_id and self.google_oauth_client_secret):
+                problems.append("GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET must both be set (or both empty)")
+            for name, value in (("PUBLIC_API_URL", self.public_api_url), ("FRONTEND_URL", self.frontend_url)):
+                if not value.startswith("https://") or "localhost" in value:
+                    problems.append(f"{name} must be the public https:// address when Sign in with Google is on")
         if self.stripe_secret_key:
             problems.extend(self._stripe_production_problems())
         else:
@@ -493,6 +646,17 @@ class Settings(BaseSettings):
         if not self.payment_receipt_authority_required:
             problems.append("PAYMENT_RECEIPT_AUTHORITY_REQUIRED must be true in production")
         problems.extend(self._identity_production_problems())
+        configured_site = (self.public_site_url.strip() or self.frontend_url)
+        if not configured_site.startswith("https://") or "localhost" in configured_site:
+            # Not fatal (the site still runs), but every button in every email -- confirm
+            # email, reset password, "choose your path" -- would point at a dead address.
+            import logging
+
+            logging.getLogger("uvicorn.error").warning(
+                "PUBLIC_SITE_URL / FRONTEND_URL is not a public https address in production -- email buttons are "
+                "using %s instead. Set PUBLIC_SITE_URL to make this explicit.",
+                PRODUCTION_SITE_URL,
+            )
         if problems:
             raise ValueError(
                 "Refusing to boot in production due to insecure configuration:\n- " + "\n- ".join(problems)
@@ -500,25 +664,10 @@ class Settings(BaseSettings):
         return self
 
     def _identity_production_problems(self) -> list[str]:
-        """ZR-IDV-ADR-001 Sections 12 / 17: identity verification settings
-        that must be right before production traffic."""
+        """Identity (face match) settings that must be right before production traffic."""
         problems = []
-        if self.identity_default_provider != "veriff":
-            problems.append("IDENTITY_DEFAULT_PROVIDER must be 'veriff'")
-        if self.veriff_webhook_trusted_proxy_hops < 0:
-            problems.append("VERIFF_WEBHOOK_TRUSTED_PROXY_HOPS must be 0 or more")
-        if self.veriff_plan not in ("decision", "full_auto"):
-            problems.append("VERIFF_PLAN must be 'decision' or 'full_auto'")
-        veriff_keys = bool(self.veriff_api_key) + bool(self.veriff_shared_secret)
-        if veriff_keys == 1:
-            problems.append("VERIFF_API_KEY and VERIFF_SHARED_SECRET must be set together")
-        if self.veriff_integration_id == "production" and veriff_keys != 2:
-            problems.append("VERIFF_INTEGRATION_ID=production needs VERIFF_API_KEY and VERIFF_SHARED_SECRET")
-        if veriff_keys == 2:
-            if not self.veriff_base_url.startswith("https://"):
-                problems.append("VERIFF_BASE_URL must be https")
-            if not self.public_api_url.startswith("https://"):
-                problems.append("PUBLIC_API_URL must be the public https URL Veriff sends webhooks to")
+        if not (0.0 < self.face_match_fail < self.face_match_pass < 1.0):
+            problems.append("FACE_MATCH_FAIL must be above 0 and below FACE_MATCH_PASS, which must be below 1")
         return problems
 
     @property

@@ -49,6 +49,10 @@ export interface Listing {
   partyId: number | null;
   roomId: number | null;
   minStayNights: number;
+  /** First day the room can be moved into (YYYY-MM-DD); empty = available now. */
+  availableFrom?: string | null;
+  /** From the room itself: true = its own bathroom, false = shared, null/absent = unknown. */
+  hasEnsuite?: boolean | null;
   marketReleaseId: number | null;
   state: ListingState;
   rejectionReason: string;
@@ -132,7 +136,7 @@ export interface Property {
   city: string;
   /** Optional -- used only as an OCR fallback signal for property verification when the formal address doesn't match. */
   landmark: string | null;
-  status: "active" | "inactive";
+  status: "active" | "inactive" | "archived";
   /** The region whose market policy, market release and agreement clauses apply to this property. */
   jurisdictionCode: string;
   /** True once a live listing or tenancy is bound to the region's rules -- the region can no longer change. */
@@ -173,6 +177,8 @@ export interface Room {
   roomType: string;
   size: number;
   hasEnsuite: boolean;
+  /** How many people can live in the room (1 = just one renter). More than 1 allows a partial sublease or a co-tenant. */
+  maxOccupants?: number;
   status: "active" | "inactive";
   createdAt: string;
 }
@@ -348,7 +354,7 @@ export interface AdminUserSummary {
 
 export interface SearchResult {
   id: string;
-  type: "listing" | "guest" | "booking";
+  type: "listing" | "guest" | "booking" | "application" | "occupancy";
   title: string;
   subtitle: string;
   href: string;
@@ -710,6 +716,8 @@ export interface ListingFeePolicy {
   approvedByAdminId: number | null;
   approvedAt: string | null;
   createdAt: string;
+  /** What still blocks a DRAFT from being approved (empty when it can be). */
+  activationProblems?: string[];
 }
 
 /** ZR-PAY-CFG-001 Section 7.1 Billing Entity Registry. */
@@ -1063,6 +1071,11 @@ export interface RentalPaymentObligation {
    *  word for deposit ("tenancy deposit" / "bond" / "security deposit" / ...).
    *  Always use this over obligationType for user-facing copy. */
   displayLabel: string;
+  /** What a payment with no agreement or occupancy is for, e.g. "Shared room · Sunny room" (a co-tenant's rent share). */
+  contextLabel?: string;
+  /** Listing (property) name and room the payment belongs to, for telling a host's payments apart. */
+  listingName?: string;
+  roomId?: number | null;
   /** ISO country the payment-method list resolves from ("" = unknown). */
   countryCode: string;
   waivedReason: string;
@@ -1310,6 +1323,8 @@ export interface UserProfile {
   createdAt: string;
   hasAvatar?: boolean;
   avatarUpdatedAt?: string | null;
+  /** False for an account made through Google sign-in, until the person sets a password. */
+  hasPassword?: boolean;
 }
 
 export type DocumentCategory = "identity" | "address" | "other";
@@ -1386,16 +1401,33 @@ export interface UserApplication {
   offerStatus: string | null;
   agreementId: number | null;
   agreementStatus: string | null;
+  /** The host's latest decision -- status is "DECIDED" for both a shortlist/approval and a rejection. */
+  decision?: "APPROVED" | "REJECTED" | null;
+  /** The host's message to the applicant with that decision. */
+  decisionNote?: string;
+  decidedAt?: string | null;
 }
 
 /** Host <-> renter messaging, one thread per application. */
 export interface RentalMessage {
   id: number;
-  senderRole: "RENTER" | "HOST";
+  /** HOST threads: RENTER | HOST. Sublet threads: RENTER (who sublet) | SUBTENANT. */
+  senderRole: "RENTER" | "HOST" | "SUBTENANT";
   body: string;
   createdAt: string;
   readAt: string | null;
   mine: boolean;
+}
+
+/** A renter the host can message on an application -- the original
+ *  applicant or a subtenant (each has their own thread). */
+export interface RenterThread {
+  guestId: string;
+  name: string;
+  role: "APPLICANT" | "SUBTENANT";
+  isCurrentOccupant: boolean;
+  unreadCount: number;
+  lastMessageAt: string | null;
 }
 
 export interface RentalConversation {
@@ -1438,6 +1470,15 @@ export interface UserOccupancy {
   monthlyRent?: number | null;
   /** Room has a free place for another tenancy (needed by the share-the-room sublet types). */
   roomHasSpaceForCoTenant?: boolean;
+  /** The application this tenancy came from -- the key for messaging the host (also for a subtenant). */
+  applicationId?: number | null;
+  /** Set when this tenant got the room through someone else's sublet -- the key for messaging that renter. */
+  subletFromRequestId?: number | null;
+  subletFromRenterName?: string;
+  /** Got the room by a handover: they message the host in the sublet's own thread, not the application's. */
+  subletFromHostThread?: boolean;
+  /** Days the host has to confirm a move-out before silence counts as confirmation. */
+  moveOutConfirmDays?: number;
 }
 
 export interface PreMoveInCancellationResult {
@@ -1712,6 +1753,8 @@ export interface DisputeEvidenceRead {
   uploadedByAdminId: number | null;
   originalFilename: string;
   contentType: string;
+  /** False for a text-only note -- nothing to download. */
+  hasFile: boolean;
   sizeBytes: number;
   sha256Hash: string;
   noteText: string;
@@ -2021,6 +2064,13 @@ export interface SubletRequest {
   endedAt: string | null;
   endReason: string;
   sharedRoomActive: boolean;
+  /** The person added (a co-tenant / permitted occupant) and the host can message each other on this request. */
+  hostThreadAvailable?: boolean;
+  /** What the renter proposed for the new occupant (a co-tenant / sublease); null = same as the original tenancy. */
+  proposedMonthlyRent?: number | null;
+  proposedDepositAmount?: number | null;
+  /** A sublease / lodger gets their own application, so they message the host from My Applications. */
+  newApplicationId?: number | null;
   currentTenantIdentityVerified: boolean;
   proposedRenterIdentityVerified: boolean;
   // Only set for SUBLEASE_PARTIAL/ADD_CO_TENANT/LODGER_OR_LICENSEE -- the
@@ -2079,6 +2129,10 @@ export interface PublicListing {
   featured?: boolean;
   roomId: number | null;
   minStayNights: number;
+  /** First day the room can be moved into (YYYY-MM-DD); empty = available now. */
+  availableFrom?: string | null;
+  /** From the room itself: true = its own bathroom, false = shared, null/absent = unknown. */
+  hasEnsuite?: boolean | null;
   // Deliberately no ownerEmail/ownerPhone -- the public endpoint never returns a
   // host's contact details to an unauthenticated caller.
   ownerName: string;
@@ -2541,6 +2595,7 @@ export interface HostRentalRecord {
     status: string;
     terminationCaseId: number | null;
     causeCode: string | null;
+    acknowledgedAt: string | null;
     pendingResponders: string[];
     responseDueAt: string | null;
   } | null;

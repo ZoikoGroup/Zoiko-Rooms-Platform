@@ -11,7 +11,7 @@ from app.models.dispute_evidence import DisputeEvidenceClaimLink, DisputeEvidenc
 from app.models.dispute_external_proceeding import DisputeExternalProceeding, DisputeExternalProceedingClaimLink
 from app.models.dispute_deadline import DisputeDeadline
 from app.models.dispute_message import DisputeCaseMessage
-from app.models.rental_message import RentalConversation, RentalMessage
+from app.models.rental_message import RentalConversation, RentalMessage, SubletMessage
 from app.models.support_ticket import SupportTicket, SupportTicketAttachment, SupportTicketMessage
 from app.models.user_settings import EmailChangeRequest, UserPreference
 from app.models.host_refund import HostRefund
@@ -122,17 +122,45 @@ from app.models.rental_payment import (
 )
 from app.models.rental_payment_return import RentalPaymentReturn
 from app.models.document_sequence import DocumentSequence
+from app.models.external_location import ExternalLocationEvidence
+from app.models.user_social_identity import UserSocialIdentity
+from app.models.external_certification import CertificationEvidence, CertificationReceipt, CertificationSignoff, ProviderCertification
 from app.models.external_search import (
+    ExternalAvailabilityAssertion,
     ExternalCommercialPolicy,
+    ExternalInterestOutcome,
+    ExternalListingCache,
+    ExternalListingInvitation,
     ExternalMarketLegalPack,
+    ExternalObservation,
+    ExternalOwnerRecord,
+    ExternalPendingInterest,
     ExternalOpportunity,
     ExternalOpportunityReport,
     ProviderOutreach,
+    ProviderPortalSession,
     ProviderSuppression,
     SourceRightRegistry,
 )
+from app.models.external_release import (
+    ExternalConversionCase,
+    ExternalDiscoveryJob,
+    InternalSearchProof,
+    IntroductionRelease,
+    ProviderAgreement,
+    RenterDisclosurePermission,
+    ContactDecision,
+    IntroductionReceipt,
+    PartnerEventOutbox,
+)
 
 __all__ = [
+    "UserSocialIdentity",
+    "ExternalLocationEvidence",
+    "CertificationEvidence",
+    "CertificationReceipt",
+    "CertificationSignoff",
+    "ProviderCertification",
     "EmailMessage",
     "DocumentSequence",
     "RentalPaymentReturn",
@@ -225,6 +253,7 @@ __all__ = [
     "DisputeCaseMessage",
     "RentalConversation",
     "RentalMessage",
+    "SubletMessage",
     "SupportTicket",
     "SupportTicketMessage",
     "SupportTicketAttachment",
@@ -286,3 +315,7 @@ from app.models.authority_verification import (  # noqa: E402,F401
 
 from app.models.sublet_payment import SubletPaymentArrangement  # noqa: E402,F401
 from app.models.stored_file import StoredFile  # noqa: E402,F401
+from app.models.host_sublet_policy import HostSubletPolicy  # noqa: E402,F401
+from app.models.push_device import PushDevice  # noqa: E402,F401
+from app.models.saved_listing import SavedListing  # noqa: E402,F401
+from app.models.message_block import MessageBlock  # noqa: E402,F401

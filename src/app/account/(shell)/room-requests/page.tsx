@@ -13,12 +13,14 @@ import {
   type ReportReason,
   type RenterRequestView,
 } from "@/lib/external-search";
+import { PageTitle } from "@/components/app/ui";
 
 const RESPONSE_TEXT: Record<string, string> = {
-  AWAITING_RESPONSE: "Waiting for the provider",
+  AWAITING_RESPONSE: "We're checking this room with the advertiser",
   ACCEPTED: "Provider accepted",
   DECLINED: "Provider declined",
   NO_RESPONSE: "No response",
+  UNREACHABLE: "We can't reach the owner yet",
 };
 
 /** ZR-AI-SEARCH-001 Sections 9 and 11: the renter's requests for Zoiko Rooms
@@ -40,7 +42,7 @@ export default function RoomRequestsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div>
-        <h1 className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white">Room requests</h1>
+        <PageTitle title="Room requests" className="font-heading text-2xl font-extrabold text-primary-900 dark:text-white" />
         <p className="text-sm text-slate-500">Rooms from outside Zoiko Rooms that you asked us to enquire about.</p>
       </div>
       {error && <p className="text-sm text-accent-700" role="alert">{error}</p>}
@@ -141,7 +143,9 @@ function RequestCard({ item, onChange }: { item: RenterRequestView; onChange: (v
         <p className="text-sm text-slate-500">
           {item.providerResponse === "DECLINED"
             ? "The provider declined. Try another room."
-            : "We'll let you know when the provider responds. Your contact details are not shared."}
+            : item.providerResponse === "UNREACHABLE"
+              ? "We don't have contact details for the owner of this room yet, so we haven't been able to reach them. Nothing about you was shared, and your request stays here. In the meantime you can widen your search area or look at other rooms on Find a Room."
+              : "We'll let you know when the provider responds. Your contact details are not shared."}
         </p>
       )}
 

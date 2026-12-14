@@ -211,19 +211,8 @@ def purge_identity_evidence(db: Session) -> int:
     return purge_expired_evidence(db)
 
 
-def reconcile_identity_sessions(db: Session) -> int:
-    """ZR-IDV-ADR-001 Section 8/13: hosted identity sessions with no decision
-    after the threshold are checked with the provider's decision API."""
-    from app.services.identity.service import reconcile_stale_sessions
-
-    return reconcile_stale_sessions(db)
 
 
-def process_identity_webhooks(db: Session) -> int:
-    """Retry identity provider webhook events accepted but not yet processed."""
-    from app.services.identity.service import process_pending_webhook_events
-
-    return process_pending_webhook_events(db)
 
 
 def reconcile_listing_fee_refunds(db: Session) -> int:
@@ -252,6 +241,23 @@ def process_external_outreach(db: Session) -> int:
     from app.services.provider_journey import email_dispatch
 
     return outreach_worker.process_pending_outreach(db, dispatch=email_dispatch)
+
+
+def send_provider_agreements(db: Session) -> int:
+    """ZR-SEARCH-003 SS9: send the provider agreement for e-signature once the
+    provider has accepted our terms (market pack, contact and e-sign provider
+    all re-checked; nothing is sent when any is missing)."""
+    from app.services.provider_agreement_service import process_pending_agreements
+
+    return process_pending_agreements(db)
+
+
+def process_introduction_outbox(db: Session) -> int:
+    """ZR-EXT-OC-002 SS11.1: settle introduction events still pending (a crash or a transient send failure). Every
+    mutable gate is re-checked before each send; one that no longer holds cancels the release instead."""
+    from app.services.introduction_outbox import process_outbox
+
+    return sum(process_outbox(db).values())
 
 
 def remind_hosts_to_reconfirm_availability(db: Session, *, now: datetime | None = None) -> int:
@@ -324,6 +330,26 @@ def purge_stale_external_opportunities(db: Session) -> int:
     from app.services.outreach_worker import outreach_worker
 
     return outreach_worker.purge_stale_opportunities(db)
+
+
+def purge_expired_source_records(db: Session) -> int:
+    """ZR-EXT-API-001 SR-22: drop un-acted-on external candidates older than their
+    source's retention_days. Anything tied to an outreach or case is kept as evidence."""
+    from app.services.source_reconcile import purge_expired
+
+    return purge_expired(db)
+
+
+def expire_provider_certifications(db: Session) -> int:
+    """ZR-EXT-GATE-003 SS15.1/15.3: a certification past its expiry, or whose source licence has expired,
+    is suspended rather than left running."""
+    from app.services import provider_certification
+
+    from app.services import certification_runtime
+
+    checks = certification_runtime.run_checks(db)  # schema drift, suppression SLO, cost anomaly
+    return (provider_certification.expire_due(db) + provider_certification.sweep_licences(db)
+            + checks["drifts"] + checks["slo_breaches"] + checks["cost_alerts"])
 
 
 def remind_hosts_of_unconfirmed_payments(db: Session, *, now: datetime | None = None) -> int:
@@ -423,6 +449,13 @@ def apply_host_refund_deadlines(db: Session) -> int:
     return _apply(db)
 
 
+def notify_pending_move_outs(db: Session) -> int:
+    """Hosts not yet told about a move-out waiting on them (crud/occupancy.py)."""
+    from app.crud.occupancy import notify_pending_move_out_steps
+
+    return notify_pending_move_out_steps(db)
+
+
 def end_due_occupancies(db: Session) -> int:
     """Tenancies whose end date has arrived and whose room is handed back
     (crud/occupancy_lifecycle.py)."""
@@ -440,6 +473,30 @@ def apply_termination_response_deadlines(db: Session) -> int:
     return apply_due_responses(db)
 
 
+def route_pending_termination_reviews(db: Session) -> int:
+    """Cases stuck in the retired admin-review state go to the host and renter
+    to settle between them (crud/termination_responses.py)."""
+    from app.crud.termination_responses import route_pending_reviews_to_parties
+
+    return route_pending_reviews_to_parties(db)
+
+
+def remind_missing_deposit_scheme(db: Session) -> int:
+    """A sublet whose UK deposit can't be paid until the protection scheme's details are added: the landlord
+    and the original tenant are told once (services/sublet_payments.py)."""
+    from app.services.sublet_payments import remind_missing_custodian_details
+
+    return remind_missing_custodian_details(db)
+
+
+def generate_shared_room_rent(db: Session) -> int:
+    """Each active shared room's next month of rent share (co-tenant -> renter) is recorded as a payment
+    (services/shared_room_payments.py)."""
+    from app.services.shared_room_payments import sweep_shared_room_rent
+
+    return sweep_shared_room_rent(db)
+
+
 JOBS: tuple[tuple[str, Callable[[Session], int]], ...] = (
     ("expire_overdue_bookings", expire_overdue_bookings),
     ("generate_due_rent", generate_due_rent),
@@ -449,8 +506,6 @@ JOBS: tuple[tuple[str, Callable[[Session], int]], ...] = (
     ("link_payment_disputes_to_cases", link_payment_disputes_to_cases),
     ("sweep_identity_reverification", sweep_identity_reverification),
     ("purge_identity_evidence", purge_identity_evidence),
-    ("process_identity_webhooks", process_identity_webhooks),
-    ("reconcile_identity_sessions", reconcile_identity_sessions),
     ("expire_property_verifications", expire_property_verifications),
     ("purge_property_location_evidence", purge_property_location_evidence),
     ("expire_authority_verifications", expire_authority_verifications),
@@ -460,18 +515,26 @@ JOBS: tuple[tuple[str, Callable[[Session], int]], ...] = (
     ("reconcile_listing_fee_refunds", reconcile_listing_fee_refunds),
     ("reconcile_listing_fee_checkouts", reconcile_listing_fee_checkouts),
     ("process_external_outreach", process_external_outreach),
+    ("send_provider_agreements", send_provider_agreements),
+    ("process_introduction_outbox", process_introduction_outbox),
     ("expire_external_outreach", expire_external_outreach),
     ("sync_partner_feeds", sync_partner_feeds),
     ("sync_internalised_external_leads", sync_internalised_external_leads),
     ("remind_hosts_to_reconfirm_availability", remind_hosts_to_reconfirm_availability),
     ("purge_stale_external_opportunities", purge_stale_external_opportunities),
+    ("purge_expired_source_records", purge_expired_source_records),
+    ("expire_provider_certifications", expire_provider_certifications),
+    ("route_pending_termination_reviews", route_pending_termination_reviews),
     ("apply_termination_response_deadlines", apply_termination_response_deadlines),
+    ("notify_pending_move_outs", notify_pending_move_outs),
     ("end_due_occupancies", end_due_occupancies),
     ("apply_host_refund_deadlines", apply_host_refund_deadlines),
     ("apply_habitability_deadlines", apply_habitability_deadlines),
     ("redecide_legacy_property_reviews", redecide_legacy_property_reviews),
     ("activate_due_payment_instructions", activate_due_payment_instructions),
     ("apply_deposit_deadlines", apply_deposit_deadlines),
+    ("generate_shared_room_rent", generate_shared_room_rent),
+    ("remind_missing_deposit_scheme", remind_missing_deposit_scheme),
     ("close_inactive_support_tickets", close_inactive_support_tickets),
     ("seed_help_centre", seed_help_centre),
     ("apply_dispute_deadlines", apply_dispute_deadlines),

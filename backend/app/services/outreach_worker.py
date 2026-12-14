@@ -60,6 +60,24 @@ class OutreachWorker:
                 # SAVEPOINT per row: a DB error in one dispatch must not leave
                 # the session unusable for the remaining rows and the commit.
                 with db.begin_nested():
+                    # ZR-EXT-OC-002 SS5.1: no message without an allowed contact decision and its receipt.
+                    from app.services import contact_policy
+                    from app.services.outreach_templates import TEMPLATE_VERSION
+
+                    decision = contact_policy.decide_contact(
+                        db, po.opportunity, template_version=TEMPLATE_VERSION, channel=po.channel
+                    )
+                    if not decision.allowed:
+                        po.outreach_status = "SUPPRESSED"
+                        self._service._append_trail(  # noqa: SLF001
+                            po, "step:contact_decision_blocked",
+                            {"decision": decision.decision, "reasons": decision.reasons, "receipt": decision.receipt_id},
+                        )
+                        log_external_search_event(
+                            db, action="outreach.blocked.contact_policy", resource_type="provider_outreach",
+                            resource_id=str(po.id), reason=f"{decision.decision}:{';'.join(decision.reasons)}"[:400],
+                        )
+                        continue
                     dispatched = self._service.send_outreach(
                         db, po, dispatch=dispatch, now=datetime.now(timezone.utc)
                     )

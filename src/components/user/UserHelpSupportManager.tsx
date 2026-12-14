@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   Building2,
   CheckCircle2,
   ChevronRight,
@@ -46,6 +46,9 @@ import {
   supportAttachmentUrl,
 } from "@/lib/user-api";
 import type { SupportLinkedType, SupportTicket, SupportTicketStatus } from "@/lib/types";
+
+import { SupportCaseRow } from "@/components/user/SupportCaseRow";
+import { BackButton } from "@/components/app/ui";
 
 export type CaseStatus = "action" | "inreview" | "submitted" | "resolved" | "closed";
 
@@ -225,7 +228,28 @@ export function UserHelpSupportManager() {
   const [cases, setCases] = useState<SupportCase[]>([]);
   const [casesLoading, setCasesLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [stepError, setStepError] = useState("");
   const [statusModalOpen, setStatusModalOpen] = useState(false);
+
+  // Handle escape key and body scroll lock for service status modal
+  useEffect(() => {
+    if (!statusModalOpen) return;
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setStatusModalOpen(false);
+      }
+    }
+
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [statusModalOpen]);
 
   // Dynamic user items for ticket linking
   const [dynamicItems, setDynamicItems] = useState<Record<string, string[]>>(DEFAULT_FALLBACK_ITEMS);
@@ -344,6 +368,15 @@ export function UserHelpSupportManager() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  // "Review Guidelines" on the payment-protection card. Articles come from the knowledge base with
+  // their own ids, so look the article up by title; fall back to the Payments topic.
+  const openPaymentGuidelines = () => {
+    const guide =
+      articles.find((a) => a.t === "Review verified payment instructions") ?? articles.find((a) => a.cat === "payments");
+    if (guide) navigateTo("article", guide.id);
+    else navigateTo("topic", "payments");
+  };
+
   const handleSearchSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const q = searchQuery.trim();
@@ -354,6 +387,7 @@ export function UserHelpSupportManager() {
   const openContactWizard = (category = "payments", issue?: string) => {
     const issues = CAT_ISSUES[category] || ["General inquiry"];
     const items = dynamicItems[category] || DEFAULT_FALLBACK_ITEMS[category] || ["My account"];
+    setStepError("");
     setContactForm({
       step: 1,
       cat: category,
@@ -368,7 +402,9 @@ export function UserHelpSupportManager() {
   };
 
   const handleNextStep = async () => {
+    setStepError("");
     if (contactForm.step === 3 && !contactForm.desc.trim()) {
+      setStepError("Please write a short description of what happened.");
       showToast("Please write a short description of what happened.");
       return;
     }
@@ -410,8 +446,8 @@ export function UserHelpSupportManager() {
       setReplyError("Please upload the requested document or enter your response.");
       return;
     }
-    if (target.st !== "action" && !replyText.trim()) {
-      setReplyError("Write a reply first.");
+    if (target.st !== "action" && !replyFile && !replyText.trim()) {
+      setReplyError("Write a reply or attach a file first.");
       return;
     }
 
@@ -478,32 +514,48 @@ export function UserHelpSupportManager() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 text-[#0B1B3F] dark:text-slate-100">
-      {/* Toast popup */}
-      {toastMessage && (
+      {/* Toast popup (Portal-rendered directly into document.body to break out of layout transform contexts and pin to viewport) */}
+      {toastMessage && typeof document !== "undefined" && createPortal(
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl bg-primary-950 px-4 py-3 text-sm font-medium text-white shadow-2xl transition-all"
+          className="fixed bottom-6 right-6 z-[10000] flex items-center gap-2.5 rounded-xl bg-[#0B1B3F] px-4 py-3 text-sm font-medium text-white shadow-2xl transition-all border border-slate-700/50 pointer-events-none animate-in fade-in slide-in-from-bottom-2 duration-150"
         >
-          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          {/could not|failed|error|please/i.test(toastMessage) ? (
+            <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+          )}
           <span>{toastMessage}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Service Status Modal */}
-      {statusModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      {/* Service Status Modal (Portal-rendered directly into document.body to break out of layout transform contexts) */}
+      {statusModalOpen && typeof window !== "undefined" && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="system-status-title"
+          onClick={() => setStatusModalOpen(false)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900 animate-in zoom-in-95 duration-150"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20" />
-                <h3 className="font-heading text-lg font-bold text-primary-950 dark:text-white">
+                <h3 id="system-status-title" className="font-heading text-lg font-bold text-primary-950 dark:text-white">
                   System Status
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setStatusModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close dialog"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -538,13 +590,15 @@ export function UserHelpSupportManager() {
               </div>
             </div>
             <button
+              type="button"
               onClick={() => setStatusModalOpen(false)}
-              className="mt-6 w-full rounded-xl bg-primary-800 py-2.5 text-sm font-semibold text-white hover:bg-primary-900"
+              className="mt-6 w-full rounded-xl bg-primary-800 py-2.5 text-sm font-semibold text-white hover:bg-primary-900 cursor-pointer"
             >
               Close
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}
@@ -552,6 +606,9 @@ export function UserHelpSupportManager() {
       {/* ========================================================================= */}
       {view === "home" && (
         <div className="space-y-6">
+          <div className="-mb-2">
+            <BackButton />
+          </div>
           {/* Hero Section */}
           <section className="relative overflow-hidden rounded-3xl bg-[#0E2F73] p-6 text-white shadow-xl sm:p-8">
             <div className="relative z-10 space-y-4">
@@ -701,7 +758,7 @@ export function UserHelpSupportManager() {
               </div>
               <button
                 type="button"
-                onClick={() => navigateTo("article", "a1")}
+                onClick={openPaymentGuidelines}
                 className="rounded-xl bg-[#0E2F73] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-primary-950"
               >
                 Review Guidelines
@@ -759,57 +816,14 @@ export function UserHelpSupportManager() {
               <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {cases.slice(0, 3).map((item) => {
                   const conf = STATUS_CONFIG[item.st];
-                  const StatusIcon = conf.icon;
-                  const isAction = item.st === "action";
                   return (
-                    <li
+                    <SupportCaseRow
                       key={item.id}
-                      className={`flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between ${
-                        isAction ? "bg-red-50/30 -mx-3 px-3 rounded-xl dark:bg-red-950/10" : ""
-                      }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-500">
-                            #{item.id}
-                          </span>
-                          <span className="text-sm font-bold text-slate-900 dark:text-white">
-                            {item.t}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{item.link}</p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 sm:justify-end">
-                        <div className="flex flex-col items-start sm:items-end">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${conf.badgeCls}`}
-                          >
-                            <StatusIcon className="h-3 w-3" />
-                            {conf.label}
-                          </span>
-                          <span className="mt-0.5 text-[11px] text-slate-400">
-                            Updated {item.upd}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => navigateTo("case", item.id)}
-                          className={`rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-2xs ${
-                            isAction
-                              ? "bg-red-600 text-white hover:bg-red-700"
-                              : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                          }`}
-                        >
-                          {isAction
-                            ? "Respond"
-                            : item.st === "resolved" || item.st === "closed"
-                            ? "View Resolution"
-                            : "View Case"}
-                        </button>
-                      </div>
-                    </li>
+                      item={item}
+                      status={conf}
+                      variant="home"
+                      onOpen={(id) => navigateTo("case", id)}
+                    />
                   );
                 })}
               </ul>
@@ -1201,6 +1215,22 @@ export function UserHelpSupportManager() {
         </div>
       )}
 
+      {(view === "article" && !currentArticle) || (view === "case" && !currentCase) ? (
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-sm font-bold text-slate-900 dark:text-white">
+            {view === "article" ? "We couldn't find that help article." : "We couldn't find that support case."}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">It may have been moved or removed.</p>
+          <button
+            type="button"
+            onClick={() => navigateTo(view === "case" ? "cases" : "home")}
+            className="rounded-xl bg-[#0E2F73] px-4 py-2 text-xs font-bold text-white transition hover:bg-primary-950"
+          >
+            {view === "case" ? "Back to my cases" : "Back to Help & Support"}
+          </button>
+        </div>
+      ) : null}
+
       {/* ========================================================================= */}
       {/* 5. SAFETY & TRUST EMERGENCY GUIDANCE */}
       {/* ========================================================================= */}
@@ -1374,57 +1404,14 @@ export function UserHelpSupportManager() {
               <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
                 {filtered.map((item) => {
                   const conf = STATUS_CONFIG[item.st];
-                  const StatusIcon = conf.icon;
-                  const isAction = item.st === "action";
                   return (
-                    <li
+                    <SupportCaseRow
                       key={item.id}
-                      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${
-                        isAction ? "bg-red-50/40 -mx-2 px-2 rounded-xl dark:bg-red-950/10" : ""
-                      }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-500">
-                            #{item.id}
-                          </span>
-                          <span className="text-sm font-bold text-slate-900 dark:text-white">
-                            {item.t}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{item.link}</p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-4 sm:justify-end">
-                        <div className="flex flex-col items-start sm:items-end">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${conf.badgeCls}`}
-                          >
-                            <StatusIcon className="h-3 w-3" />
-                            {conf.label}
-                          </span>
-                          <span className="mt-0.5 text-[11px] text-slate-400">
-                            Updated {item.upd}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => navigateTo("case", item.id)}
-                          className={`rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-2xs ${
-                            isAction
-                              ? "bg-red-600 text-white hover:bg-red-700"
-                              : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                          }`}
-                        >
-                          {isAction
-                            ? "Respond"
-                            : item.st === "resolved" || item.st === "closed"
-                            ? "View Resolution"
-                            : "View Case"}
-                        </button>
-                      </div>
-                    </li>
+                      item={item}
+                      status={conf}
+                      variant="list"
+                      onOpen={(id) => navigateTo("case", id)}
+                    />
                   );
                 })}
               </ul>
@@ -1660,11 +1647,11 @@ export function UserHelpSupportManager() {
                 <div className="flex items-center justify-between pt-1">
                   <label className="cursor-pointer text-xs font-bold text-slate-600 hover:text-slate-900 dark:text-slate-400">
                     <Upload className="h-3.5 w-3.5 inline mr-1" />
-                    Attach file
+                    {replyFile ? `Attached: ${replyFile.name} (change)` : "Attach file"}
                     <input
                       type="file"
                       className="sr-only"
-                      onChange={(e) => setReplyFile(e.target.files?.[0] || null)}
+                      onChange={(e) => { setReplyFile(e.target.files?.[0] || null); setReplyError(""); e.target.value = ""; }}
                     />
                   </label>
                   <button
@@ -1877,12 +1864,22 @@ export function UserHelpSupportManager() {
                     id="contact-desc-input"
                     rows={4}
                     value={contactForm.desc}
-                    onChange={(e) =>
-                      setContactForm((prev) => ({ ...prev, desc: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      setStepError("");
+                      setContactForm((prev) => ({ ...prev, desc: e.target.value }));
+                    }}
                     placeholder="Describe the issue in a few sentences..."
-                    className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-800"
+                    className={`w-full rounded-xl border p-3 text-sm dark:bg-slate-800 ${
+                      stepError
+                        ? "border-red-500 bg-red-50/20 dark:border-red-500"
+                        : "border-slate-300 bg-white dark:border-slate-700"
+                    }`}
                   />
+                  {stepError && (
+                    <p className="text-xs font-bold text-red-600 dark:text-red-400">
+                      {stepError}
+                    </p>
+                  )}
                 </div>
 
                 <fieldset className="space-y-2">

@@ -1,36 +1,22 @@
 "use client";
 
+import { downloadCsv } from "@/lib/csv-download";
 import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
-  ArrowDownToLine,
-  Building2,
   Calendar,
   Check,
-  CheckCircle2,
-  ChevronDown,
   Clock,
   Copy,
   CreditCard,
   Download,
-  ExternalLink,
-  Eye,
-  FileText,
-  Filter,
-  HelpCircle,
   Lock,
-  Plus,
-  Receipt,
-  Repeat,
   Search,
-  ShieldAlert,
   ShieldCheck,
-  Upload,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Loader } from "@/components/ui/Loader";
 import { Modal } from "@/components/ui/Modal";
@@ -39,7 +25,6 @@ import { Toast, useToast, inputClass } from "@/components/user/ui";
 import {
   RentalPaymentObligation,
   RentalPaymentRecord,
-  RentalPaymentInstruction,
   PaymentMethodCategory,
   RentalPaymentDiscrepancyReason,
   UserOccupancy,
@@ -51,13 +36,14 @@ import {
   getMyRentalPaymentInstructions,
   listMyRentalPaymentObligations,
   listOccupancies,
-  listPublicListings,
+  listAllPublicListings,
   markRentalPaymentPaid,
   reportRentalPaymentDiscrepancyAsTenant,
   uploadRentalPaymentEvidence,
 } from "@/lib/user-api";
 import { rentalPaymentStatusLabel } from "@/lib/status";
 import { HowToPay, getHowToPay, payeeTypeLabel } from "@/lib/sublet-payments";
+import { upcomingRent } from "@/lib/planned-payments";
 import { resolveBankFieldSchema } from "@/lib/bankFieldSchemas";
 import {
   DuplicateWarning,
@@ -155,7 +141,7 @@ export function RentalPaymentsManager() {
           items: [] as RentalPaymentObligation[],
         })),
         listOccupancies().catch(() => [] as UserOccupancy[]),
-        listPublicListings({ limit: 100 }).then((res) => res.items).catch(() => [] as PublicListing[]),
+        listAllPublicListings().then((res) => res.items).catch(() => [] as PublicListing[]),
       ]);
 
       setObligations(obPage.items || []);
@@ -180,7 +166,9 @@ export function RentalPaymentsManager() {
       const occ = occupancies.find((oc) => oc.id === o.occupancyId || oc.listingId === String(o.agreementId));
       const listing = occ ? publicListings.find((l) => l.id === occ.listingId) : undefined;
 
-      const propName = occ?.propertyAddress
+      const propName = o.contextLabel
+        ? o.contextLabel
+        : occ?.propertyAddress
         ? `${occ.propertyAddress.split(",")[0]} · Room #${occ.roomId || 1}`
         : occ?.listingName
         ? `${occ.listingName} · Room #${occ.roomId || 1}`
@@ -190,7 +178,7 @@ export function RentalPaymentsManager() {
         ? `${o.payeeBasis} · Room #${o.occupancyId || 1}`
         : `Rental #${o.occupancyId || o.id}`;
 
-      const rentalCode = `Rental #ZR-R-${o.occupancyId || o.agreementId || o.id}`;
+      const rentalCode = o.contextLabel ? `Co-tenant rent #${o.id}` : `Rental #ZR-R-${o.occupancyId || o.agreementId || o.id}`;
       const recipientName = o.payeeBasis || occ?.hostName || "Verified Landlord";
 
       return {
@@ -324,6 +312,9 @@ export function RentalPaymentsManager() {
     return open[0] || null;
   }, [obligations]);
 
+  // The next three months of rent: payments that exist, then the months planned after them (a preview only).
+  const nextThreeMonths = useMemo(() => upcomingRent(obligations, occupancies, 3), [obligations, occupancies]);
+
   const awaitingConfirmationCount = useMemo(() => {
     return obligations.filter(
       (o) =>
@@ -409,26 +400,18 @@ export function RentalPaymentsManager() {
     const rows = filteredObligations.map((o) => {
       const info = getObligationPropertyInfo(o);
       return [
-        `"${info.propertyName.replace(/"/g, '""')}"`,
-        `"${info.rentalCode.replace(/"/g, '""')}"`,
-        `"${o.displayLabel.replace(/"/g, '""')}"`,
-        `"${o.dueDate}"`,
+        info.propertyName,
+        info.rentalCode,
+        o.displayLabel,
+        o.dueDate,
         o.amount,
-        `"${o.currency || "INR"}"`,
-        `"${rentalPaymentStatusLabel[o.status] || o.status}"`,
-        `"${info.recipientName.replace(/"/g, '""')}"`,
+        o.currency || "INR",
+        rentalPaymentStatusLabel[o.status] || o.status,
+        info.recipientName,
       ];
     });
 
-    const csvContent =
-      "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `rental_payment_records_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`rental_payment_records_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
 
     showToast("Payment records exported successfully.", "success");
   }
@@ -569,6 +552,48 @@ export function RentalPaymentsManager() {
           </div>
         </div>
       </div>
+
+      {nextThreeMonths.length > 0 && (
+        <section
+          aria-label="Your next 3 months"
+          className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-[#0C2B4E] dark:text-white">Your next 3 months</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Planned months are created automatically closer to the due date.
+            </p>
+          </div>
+          <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {nextThreeMonths.map((u) => {
+              const info = getObligationPropertyInfo({ id: u.occupancyId, occupancyId: u.occupancyId, agreementId: null } as unknown as RentalPaymentObligation);
+              return (
+                <li key={u.key} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#0C2B4E] dark:text-white">{formatDate(u.dueDate)}</p>
+                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">{info.propertyName}</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-extrabold text-[#0C2B4E] dark:text-white">
+                      {formatCurrency(u.amount, u.currency)}
+                    </span>
+                    <span
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 text-[11px] font-bold",
+                        u.scheduled
+                          ? "bg-[#EEF3FF] text-[#1D3F8F] dark:bg-blue-950/40 dark:text-blue-300"
+                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+                      )}
+                    >
+                      {u.scheduled ? "Scheduled" : "Planned"}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* 3. Status Banner */}
       <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 px-4 py-3.5 flex items-start sm:items-center gap-3">
@@ -1619,7 +1644,7 @@ export function SingleObligationPaymentCard({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
         <div>
           <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
             {obligation.displayLabel}
@@ -1627,7 +1652,7 @@ export function SingleObligationPaymentCard({
           <span className="text-lg font-extrabold text-[#0C2B4E] dark:text-white">
             {formatCurrency(obligation.amount, obligation.currency)}
           </span>
-          <span className="text-xs text-slate-500 ml-2">Due {formatDate(obligation.dueDate)}</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 ml-2">Due {formatDate(obligation.dueDate)}</span>
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => setShowInstructions(true)}>

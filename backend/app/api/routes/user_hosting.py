@@ -35,6 +35,8 @@ from app.models.user_account import UserAccount
 from app.schemas.activation_gate import HandoverEventCreate, HandoverEventRead
 from app.schemas.occupancy import PreMoveInCancellationRead, PreMoveInCancellationRequest
 from app.schemas.sublet_document import SubletDocumentRead
+from app.schemas.host_sublet_policy import HostSubletPolicyRead, HostSubletPolicyUpdate
+from app.crud import host_sublet_policy as host_sublet_policy_crud
 from app.schemas.leasing import (
     AgreementCreateRequest,
     AgreementRead,
@@ -358,6 +360,42 @@ def create_user_property(
     return jurisdiction_service.to_property_read(db, prop)
 
 
+@router.post("/properties/{property_id}/archive", response_model=PropertyRead)
+def archive_user_property(
+    property_id: int,
+    request: Request,
+    user: UserAccount = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Archive a property: it leaves the active list and its live listings are withdrawn.
+    Refused while a tenancy or an unfinished offer/agreement still depends on one of its rooms."""
+    from app.models.listing import Listing
+    from app.models.room import Room
+
+    prop = _get_property_or_404(db, property_id, user)
+    if prop.status == "archived":
+        return jurisdiction_service.to_property_read(db, prop)
+    room_ids = list(db.scalars(select(Room.id).where(Room.property_id == prop.id)))
+    if room_ids:
+        busy = db.scalar(
+            select(Occupancy.id).where(Occupancy.room_id.in_(room_ids),
+                                       Occupancy.status.in_(("PENDING_MOVE_IN", "ACTIVE"))).limit(1))
+        if busy is not None or any(listing_crud._has_unresolved_commitments(db, rid) for rid in room_ids):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "This property still has a tenancy or an unfinished booking. "
+                                "Archive it once those are finished.")
+        listings = db.scalars(select(Listing).where(Listing.room_id.in_(room_ids),
+                                                    Listing.state.in_(("PUBLISHED", "PAUSED", "APPROVED", "QUARANTINED"))))
+        for listing in listings:
+            listing.state = "WITHDRAWN"
+    prop.status = "archived"
+    log_audit_event(db, None, "user_property.archive", "property", str(prop.id), get_correlation_id(request),
+                    reason=f"user:{user.id}")
+    db.commit()
+    db.refresh(prop)
+    return jurisdiction_service.to_property_read(db, prop)
+
+
 @router.put("/properties/{property_id}", response_model=PropertyRead)
 def update_user_property(
     property_id: int,
@@ -464,6 +502,7 @@ def create_user_room(
         room_type="private_room",
         size=payload.size,
         has_ensuite=payload.has_ensuite,
+        max_occupants=payload.max_occupants or 1,
         status="active",
     )
     db.add(room)
@@ -499,6 +538,16 @@ def update_user_room(
 
     room.size = payload.size
     room.has_ensuite = payload.has_ensuite
+    if payload.max_occupants is not None:
+        from app.crud.eligibility import room_occupant_count
+
+        living_there = room_occupant_count(db, room)
+        if payload.max_occupants < living_there:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"{living_there} people already hold a place in this room, so the limit can't be set below {living_there}.",
+            )
+        room.max_occupants = payload.max_occupants
     db.commit()
     db.refresh(room)
 
@@ -809,6 +858,20 @@ def send_hosted_offer(
     return updated
 
 
+@router.post("/offers/{offer_id}/reopen", response_model=OfferRead)
+def reopen_hosted_offer(
+    offer_id: int, request: Request, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """ZR-36: make a new offer after the renter declined -- reopens the offer
+    as a draft for fresh terms (crud/leasing.py:reopen_offer)."""
+    correlation_id = get_correlation_id(request)
+    offer = leasing_crud.get_offer_for_host_or_404(db, offer_id, user)
+    updated = leasing_crud.reopen_offer(db, offer, user, correlation_id=correlation_id)
+    log_audit_event(db, None, "user_offer.reopen", "offer", str(offer_id), correlation_id, reason=f"user:{user.id}")
+    db.commit()
+    return updated
+
+
 @router.post("/offers/{offer_id}/agreement", response_model=AgreementRead, status_code=status.HTTP_201_CREATED)
 def create_hosted_agreement(
     offer_id: int,
@@ -943,6 +1006,25 @@ def sign_hosted_agreement(
 # representative. Zoiko Rooms records and routes the request; it does not
 # grant permission on the owner's behalf.' -- the Host, not Zoiko Admin, is
 # the real decision-maker.) -------------------------------------------------
+
+
+@router.get("/sublet-policy", response_model=HostSubletPolicyRead)
+def get_my_sublet_policy(user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The host's own sublet rules (Sublet Requests > Sublet policy settings)."""
+    if not user.party_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This account has no associated host party")
+    return host_sublet_policy_crud.get_policy(db, user.party_id)
+
+
+@router.put("/sublet-policy", response_model=HostSubletPolicyRead)
+def put_my_sublet_policy(
+    payload: HostSubletPolicyUpdate, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    if not user.party_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This account has no associated host party")
+    return host_sublet_policy_crud.save_policy(
+        db, user.party_id, min_notice_enabled=payload.min_notice_enabled, min_notice_days=payload.min_notice_days,
+    )
 
 
 @router.get("/sublet-requests", response_model=list[SubletRequestRead])

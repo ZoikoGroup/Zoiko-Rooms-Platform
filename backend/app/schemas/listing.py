@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import Field
 
@@ -38,6 +38,8 @@ class ListingBase(CamelModel):
     featured: bool = False
     room_id: int | None = None
     min_stay_nights: int = 30
+    # First day the room can be moved into; None = available now.
+    available_from: date | None = None
     # Legacy, unused: these only fed automatic offer creation, which has been
     # removed (see models/listing.py). Still accepted for compatibility.
     default_monthly_rent: float | None = None
@@ -75,6 +77,8 @@ class ListingUpdate(CamelModel):
     featured: bool | None = None
     room_id: int | None = None
     min_stay_nights: int | None = None
+    # Send null to clear it (= available now).
+    available_from: date | None = None
     contact_name: str | None = None
     contact_phone: str | None = None
     contact_email: str | None = None
@@ -105,6 +109,7 @@ class ListingRead(ListingBase):
     # moved in. Computed by crud.listing.annotate_availability/is_listing_available
     # -- never trust Listing.state alone for "is this actually live" in a new caller.
     available: bool = True
+    has_ensuite: bool | None = None
 
 
 class ListingRejectRequest(CamelModel):
@@ -134,6 +139,9 @@ class PublicListingRead(ListingBase):
     rating: float
     review_count: int
     owner_name: str
+    # From the room itself (set when the host added the room): true = its own bathroom, false = shared,
+    # None = not linked to a room. The Find a Room "Bathroom" filter reads this.
+    has_ensuite: bool | None = None
 
 
 class PublicListingsPage(CamelModel):

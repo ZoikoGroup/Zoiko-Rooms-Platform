@@ -28,7 +28,7 @@ import {
   disputeSettlementStatusTone,
   disputeSeverityTone,
 } from "@/lib/status";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { errorMessage, renterDisputes } from "@/lib/user-api";
 import { Card, EmptyState, Field, inputClass, selectClass } from "@/components/user/ui";
 import type { ToastTone } from "@/components/user/ui";
@@ -216,11 +216,19 @@ function OpenCaseModal({
   async function handleSubmit() {
     const resolvedOccupancyId = allowOccupancyInput ? parseOptionalNumber(occupancyInput) : occupancyId;
     if (allowOccupancyInput && !resolvedOccupancyId) {
-      setError("Enter a valid occupancy ID.");
+      setError("Enter the occupancy ID of the tenancy this dispute is about (a whole number, e.g. 12).");
       return;
     }
     if (!claimCode.trim()) {
-      setError("Claim code is required.");
+      setError("Enter a claim code — a short code for what this is about, e.g. DEPOSIT_NOT_RETURNED.");
+      return;
+    }
+    if (amount.trim() && parseOptionalNumber(amount) === undefined) {
+      setError("Enter the amount as a number, e.g. 250.00 — or leave it empty.");
+      return;
+    }
+    if (currency.trim() && currency.trim().length !== 3) {
+      setError("Enter the currency as a 3-letter code, e.g. GBP.");
       return;
     }
     setSubmitting(true);
@@ -432,6 +440,7 @@ function DisputeCaseDetail({
   const [evidenceNote, setEvidenceNote] = useState("");
   const [evidenceClaimIds, setEvidenceClaimIds] = useState<number[]>([]);
   const [evidenceBusy, setEvidenceBusy] = useState(false);
+  const [evidenceError, setEvidenceError] = useState("");
 
   // Messages
   const [messageDraft, setMessageDraft] = useState("");
@@ -492,8 +501,32 @@ function DisputeCaseDetail({
     setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   }
 
+  // The person who opened a finished dispute deletes it -- no admin review.
+  const [confirmRemoveCase, setConfirmRemoveCase] = useState(false);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  async function handleRemoveCase() {
+    setRemoveBusy(true);
+    try {
+      await client.removeCase(caseId);
+      showToast("Dispute deleted.");
+      onClose();
+      onChanged();
+    } catch (err) {
+      showToast(errorMessage(err, "Could not delete this dispute."), "error");
+    } finally {
+      setRemoveBusy(false);
+    }
+  }
+
   async function handleAddClaim() {
-    if (!newClaimCode.trim()) return;
+    if (!newClaimCode.trim()) {
+      showToast("Enter a claim code — a short code for what this claim is about, e.g. DEPOSIT_NOT_RETURNED.", "error");
+      return;
+    }
+    if (newClaimAmount.trim() && parseOptionalNumber(newClaimAmount) === undefined) {
+      showToast("Enter the amount as a number, e.g. 250.00 — or leave it empty.", "error");
+      return;
+    }
     setClaimBusy(true);
     try {
       await client.addClaim(caseId, {
@@ -520,7 +553,10 @@ function DisputeCaseDetail({
   }
 
   async function handleRequestReview(claimId: number) {
-    if (!reviewReason.trim()) return;
+    if (!reviewReason.trim()) {
+      showToast("Tell us why you want this claim reviewed.", "error");
+      return;
+    }
     setClaimBusy(true);
     try {
       await client.requestClaimReview(caseId, claimId, reviewReason.trim());
@@ -537,6 +573,13 @@ function DisputeCaseDetail({
   }
 
   async function handleUploadEvidence() {
+    if (!evidenceFile && !evidenceNote.trim()) {
+      const msg = "Choose a file to upload or write a note — evidence can't be empty.";
+      setEvidenceError(msg);
+      showToast(msg, "error");
+      return;
+    }
+    setEvidenceError("");
     setEvidenceBusy(true);
     try {
       await client.uploadEvidence(caseId, {
@@ -547,30 +590,41 @@ function DisputeCaseDetail({
       setEvidenceFile(null);
       setEvidenceNote("");
       setEvidenceClaimIds([]);
+      setEvidenceError("");
       showToast("Evidence uploaded.");
       await loadAll();
     } catch (err) {
-      showToast(errorMessage(err, "Could not upload this evidence."), "error");
+      const msg = errorMessage(err, "Could not upload this evidence.");
+      setEvidenceError(msg);
+      showToast(msg, "error");
     } finally {
       setEvidenceBusy(false);
     }
   }
 
-  async function handleRequestDeletion(evidenceId: number) {
+  // Deleting your own evidence is immediate -- no admin review (only a legal
+  // hold blocks it). The row stays on the case as "Deleted" so the history
+  // isn't broken; the file and note are erased.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  async function handleDeleteEvidence(evidenceId: number) {
     setEvidenceBusy(true);
     try {
       await client.requestEvidenceDeletion(caseId, evidenceId);
-      showToast("Deletion requested.");
+      showToast("Evidence deleted.");
+      setConfirmDeleteId(null);
       await loadAll();
     } catch (err) {
-      showToast(errorMessage(err, "Could not request deletion."), "error");
+      showToast(errorMessage(err, "Could not delete this evidence."), "error");
     } finally {
       setEvidenceBusy(false);
     }
   }
 
   async function handleSendMessage() {
-    if (!messageDraft.trim()) return;
+    if (!messageDraft.trim()) {
+      showToast("Type a message before sending.", "error");
+      return;
+    }
     setMessageBusy(true);
     try {
       await client.postMessage(caseId, messageDraft.trim());
@@ -584,7 +638,15 @@ function DisputeCaseDetail({
   }
 
   async function handleProposeSettlement() {
-    if (!settlementTerms.trim() || !settlementAck || settlementClaimIds.length === 0) return;
+    const missing: string[] = [];
+    if (settlementClaimIds.length === 0) missing.push("choose at least one claim this settlement covers");
+    if (!settlementTerms.trim()) missing.push("write the settlement terms");
+    if (settlementAmount.trim() && parseOptionalNumber(settlementAmount) === undefined) missing.push("enter the amount as a number");
+    if (!settlementAck) missing.push("tick the box confirming this doesn't waive any legal right");
+    if (missing.length > 0) {
+      showToast(`To send this proposal: ${missing.join("; ")}.`, "error");
+      return;
+    }
     setSettlementBusy(true);
     try {
       await client.proposeSettlement(caseId, {
@@ -626,7 +688,15 @@ function DisputeCaseDetail({
   }
 
   async function handleCounterSettlement() {
-    if (!counterTargetId || !counterTerms.trim()) return;
+    if (!counterTargetId) return;
+    if (!counterTerms.trim()) {
+      showToast("Write your counter-offer terms before sending.", "error");
+      return;
+    }
+    if (counterAmount.trim() && parseOptionalNumber(counterAmount) === undefined) {
+      showToast("Enter the counter amount as a number, e.g. 250.00 — or leave it empty.", "error");
+      return;
+    }
     setSettlementActionBusy(counterTargetId);
     try {
       await client.respondSettlement(caseId, counterTargetId, {
@@ -651,7 +721,10 @@ function DisputeCaseDetail({
   }
 
   async function handlePaymentResolution() {
-    if (!paymentConfirm) return;
+    if (!paymentConfirm) {
+      showToast("Choose how you want to resolve this payment problem first.", "error");
+      return;
+    }
     setPaymentBusy(true);
     try {
       await client.resolvePaymentClaim(caseId, paymentConfirm.claimId, paymentConfirm.action, paymentNotes.trim());
@@ -760,6 +833,33 @@ function DisputeCaseDetail({
               {caseData.assignedTeam && <Badge tone="neutral">{label(caseData.assignedTeam)}</Badge>}
               <span className="text-xs text-slate-400">Opened {formatDate(caseData.openedAt)}</span>
             </div>
+            {/* Only the person who opened a finished dispute can delete it. */}
+            {(viewerRole === "RENTER" ? Boolean(caseData.openedByGuestId) : Boolean(caseData.openedByPartyId)) &&
+              (caseData.status === "RESOLVED" || caseData.status === "CLOSED") && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                  {!confirmRemoveCase ? (
+                    <>
+                      <span>This dispute is finished. You can delete it from your account.</span>
+                      <Button size="sm" variant="outline" onClick={() => setConfirmRemoveCase(true)}>
+                        Delete this dispute
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        Delete this dispute? It disappears from your list and the evidence and messages you added are erased.
+                        The other side keeps their copy, and money records are not changed.
+                      </span>
+                      <Button size="sm" variant="primary" loading={removeBusy} onClick={handleRemoveCase}>
+                        Yes, delete it
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmRemoveCase(false)}>
+                        Cancel
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
             {caseData.moneyStatus.length > 0 && (
               <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
                 {caseData.moneyStatus.map((m) => (
@@ -974,42 +1074,88 @@ function DisputeCaseDetail({
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Evidence</p>
             {evidence.length > 0 && (
               <div className="space-y-2">
-                {evidence.map((item) => (
+                {evidence.map((item) => {
+                  // Only the uploader can delete their own item.
+                  const mine = viewerRole === "RENTER" ? Boolean(item.uploadedByGuestId) : Boolean(item.uploadedByPartyId);
+                  if (item.deletedAt) {
+                    return (
+                      <div key={item.id} className="rounded-xl bg-slate-50 p-3 text-xs text-slate-400 dark:bg-slate-800/60">
+                        Evidence deleted on {formatDate(item.deletedAt)}.
+                      </div>
+                    );
+                  }
+                  return (
                   <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
                     <div className="min-w-0">
-                      <p className="font-medium">{item.originalFilename || "No file"}</p>
+                      <p className="font-medium">{item.hasFile ? item.originalFilename || "File" : "Note"}</p>
                       <p className="text-slate-400">
-                        {(item.sizeBytes / 1024).toFixed(1)} KB · {formatDate(item.createdAt)} · {label(item.disclosureClass)}
+                        {item.hasFile && `${(item.sizeBytes / 1024).toFixed(1)} KB · `}
+                        {formatDate(item.createdAt)} · {label(item.disclosureClass)}
                       </p>
                       {item.noteText && <p className="mt-0.5">&ldquo;{item.noteText}&rdquo;</p>}
                     </div>
                     <div className="flex items-center gap-2">
                       <Badge tone={item.verificationStatus === "VERIFIED" ? "success" : "neutral"}>{label(item.verificationStatus)}</Badge>
-                      <a href={client.evidenceFileUrl(caseId, item.id)} target="_blank" rel="noreferrer">
-                        <Button size="sm" variant="outline">
-                          <Download className="h-3.5 w-3.5" /> Download
+                      {item.hasFile ? (
+                        <a href={client.evidenceFileUrl(caseId, item.id)} target="_blank" rel="noreferrer">
+                          <Button size="sm" variant="outline">
+                            <Download className="h-3.5 w-3.5" /> Download
+                          </Button>
+                        </a>
+                      ) : (
+                        <span className="text-slate-400">Note only</span>
+                      )}
+                      {mine && item.legalHold && <span className="text-slate-400">On legal hold — can&apos;t be deleted</span>}
+                      {mine && !item.legalHold && confirmDeleteId !== item.id && (
+                        <Button size="sm" variant="ghost" onClick={() => setConfirmDeleteId(item.id)}>
+                          Delete
                         </Button>
-                      </a>
-                      {!item.deletionRequestedAt && (
-                        <Button size="sm" variant="ghost" loading={evidenceBusy} onClick={() => handleRequestDeletion(item.id)}>
-                          Request deletion
-                        </Button>
+                      )}
+                      {mine && !item.legalHold && confirmDeleteId === item.id && (
+                        <>
+                          <span className="text-slate-500">Delete permanently?</span>
+                          <Button size="sm" variant="outline" loading={evidenceBusy} onClick={() => handleDeleteEvidence(item.id)}>
+                            Yes, delete
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setConfirmDeleteId(null)}>
+                            Cancel
+                          </Button>
+                        </>
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
             <div className="space-y-2 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
               <Field label="File">
                 <input
                   type="file"
-                  onChange={(e) => setEvidenceFile(e.target.files?.[0] ?? null)}
-                  className={inputClass}
+                  onChange={(e) => {
+                    setEvidenceFile(e.target.files?.[0] ?? null);
+                    if (evidenceError) setEvidenceError("");
+                  }}
+                  className={cn(
+                    inputClass,
+                    evidenceError && !evidenceFile && "border-rose-400 ring-1 ring-rose-400 focus:border-rose-500 focus:ring-rose-400/20"
+                  )}
                 />
               </Field>
               <Field label="Note">
-                <input type="text" value={evidenceNote} onChange={(e) => setEvidenceNote(e.target.value)} className={inputClass} />
+                <input
+                  type="text"
+                  placeholder="Add a note or explanation"
+                  value={evidenceNote}
+                  onChange={(e) => {
+                    setEvidenceNote(e.target.value);
+                    if (evidenceError) setEvidenceError("");
+                  }}
+                  className={cn(
+                    inputClass,
+                    evidenceError && !evidenceNote.trim() && "border-rose-400 ring-1 ring-rose-400 focus:border-rose-500 focus:ring-rose-400/20"
+                  )}
+                />
               </Field>
               {caseData.claims.length > 0 && (
                 <div>
@@ -1026,6 +1172,15 @@ function DisputeCaseDetail({
                       </label>
                     ))}
                   </div>
+                </div>
+              )}
+              {evidenceError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl bg-rose-50 p-2.5 text-xs font-semibold text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"
+                >
+                  <FileWarning className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" aria-hidden="true" />
+                  <span>{evidenceError}</span>
                 </div>
               )}
               <Button size="sm" variant="primary" fullWidth loading={evidenceBusy} onClick={handleUploadEvidence}>
@@ -1112,7 +1267,6 @@ function DisputeCaseDetail({
                   variant="primary"
                   fullWidth
                   loading={settlementBusy}
-                  disabled={!settlementAck || settlementClaimIds.length === 0 || !settlementTerms.trim()}
                   onClick={handleProposeSettlement}
                 >
                   Send proposal
@@ -1184,7 +1338,7 @@ function DisputeCaseDetail({
                                 onChange={(e) => setCounterExpiresAt(e.target.value)}
                                 className={inputClass}
                               />
-                              <Button size="sm" variant="primary" fullWidth loading={busy} disabled={!counterTerms.trim()} onClick={handleCounterSettlement}>
+                              <Button size="sm" variant="primary" fullWidth loading={busy} onClick={handleCounterSettlement}>
                                 Send counter-offer
                               </Button>
                             </div>

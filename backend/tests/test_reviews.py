@@ -159,3 +159,33 @@ class TestReviewEligibility:
             json={"listingId": listing.id, "rating": 5, "comment": "Anon"},
         )
         assert r.status_code == 401, r.text
+
+    def test_new_review_alert_reaches_every_admin_and_follows_the_leasing_toggle(self, client, db_session: Session):
+        """The old 'New review alerts' switch is gone (no screen offered it and it defaulted to off, so no admin
+        ever heard about a review). Review alerts now follow the Listings, applications & agreements toggle."""
+        from app.crud import notification as notif_crud
+        from app.models.admin_user import AdminSettings
+        from app.models.notification import Notification
+        from tests.conftest import _make_admin
+
+        listing, room_id = _make_published_listing(db_session)
+        user = _make_user(db_session, email="reviewer-alert@test.com")
+        _renter_with_occupancy(db_session, listing, room_id, email=user.email)
+        on = _make_admin(db_session, email="review-on@test.com")
+        off = _make_admin(db_session, email="review-off@test.com")
+        db_session.add(AdminSettings(admin_user_id=on.id, notify_reviews=True))
+        db_session.commit()
+        notif_crud.update_preference(
+            db_session, notif_crud.get_or_create_preference_for_admin(db_session, off.id),
+            opted_out_categories=["LEASING"], quiet_hours_enabled=False, quiet_hours_start_minute=0, quiet_hours_end_minute=0,
+        )
+
+        r = client.post(
+            "/api/users/rentals/reviews", json={"listingId": listing.id, "rating": 4, "comment": "Nice"},
+            cookies=auth_user_cookie(user),
+        )
+        assert r.status_code == 201, r.text
+        got = lambda admin: db_session.query(Notification).filter_by(  # noqa: E731
+            recipient_admin_id=admin.id, notification_type="review.new").count()
+        assert got(on) == 1
+        assert got(off) == 0

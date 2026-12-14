@@ -3,12 +3,12 @@ email change, signing out other sessions, data export and account closure."""
 
 import json
 
-from fastapi import APIRouter, Depends, File, Response, UploadFile, status
+from fastapi import APIRouter, Cookie, Depends, File, Response, UploadFile, status
 from pydantic import Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import USER_COOKIE_NAME, get_current_user, get_db
-from app.api.routes.user_auth import _set_user_cookie
+from app.api.routes.user_auth import _set_user_cookie, send_email_confirmation, session_remembered
 from app.core.config import settings
 from app.core.mailer import send_email_change_confirmation_email
 from app.crud import user_settings as crud
@@ -75,11 +75,20 @@ def request_email_change(
     """Emails a confirmation link to the new address; the change applies only
     once it's opened."""
     raw = crud.request_email_change(db, user, payload.new_email, payload.current_password)
-    link = f"{settings.frontend_url}/account/confirm-email?token={raw}"
+    link = f"{settings.email_site_url}/account/confirm-email?token={raw}"
     send_email_change_confirmation_email(payload.new_email.strip().lower(), link, settings.email_change_token_expire_minutes, user.full_name)
     log_audit_event(db, None, "user.email_change_requested", "user_account", str(user.id), reason=f"user:{user.id}")
     db.commit()
     return {"pendingEmail": payload.new_email.strip().lower()}
+
+
+@router.post("/email-confirmation/resend", status_code=status.HTTP_202_ACCEPTED)
+def resend_email_confirmation(user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Sends a fresh confirm-your-email link; earlier ones stop working."""
+    if user.email_verified:
+        return {"emailVerified": True}
+    send_email_confirmation(db, user)
+    return {"emailVerified": False}
 
 
 @router.post("/email-change/confirm", response_model=UserRead)
@@ -94,9 +103,14 @@ def confirm_email_change(payload: _EmailChangeConfirm, response: Response, db: S
 
 
 @router.post("/sessions/revoke-others")
-def revoke_other_sessions(response: Response, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+def revoke_other_sessions(
+    response: Response,
+    user: UserAccount = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    zoiko_user_token: str | None = Cookie(default=None, alias=USER_COOKIE_NAME),
+) -> dict:
     crud.revoke_sessions(db, user)
-    _set_user_cookie(response, user.email)
+    _set_user_cookie(response, user.email, remember=session_remembered(zoiko_user_token))
     return {"ok": True}
 
 
@@ -127,3 +141,17 @@ def close_account(
     db.commit()
     response.delete_cookie(USER_COOKIE_NAME, path="/", domain=settings.cookie_domain)
     return {"ok": True}
+
+
+@router.post("/account/delete")
+def delete_account(
+    payload: _CloseAccountRequest, response: Response,
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+) -> dict:
+    """Permanently erases the person's data (see crud.delete_account for what is kept)."""
+    user_id = user.id
+    result = crud.delete_account(db, user, payload.password, payload.reason)
+    log_audit_event(db, None, "user.account_deleted", "user_account", str(user_id), reason=f"user:{user_id}")
+    db.commit()
+    response.delete_cookie(USER_COOKIE_NAME, path="/", domain=settings.cookie_domain)
+    return result

@@ -1,20 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listingsWithOpenApplication } from "@/lib/applications";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  AlertTriangle,
-  Bath,
-  BedDouble,
   Bookmark,
-  Building,
   Calendar,
   Check,
-  ChevronRight,
   Clock,
-  Eye,
   FileText,
   Heart,
   Info,
@@ -23,25 +18,42 @@ import {
   MapPin,
   MessageSquare,
   Search,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
-  Wifi,
+  Star,
   X,
-  DoorOpen,
 } from "lucide-react";
 import { PublicListing, HostedListing } from "@/lib/types";
-import { formatCurrency, resolveImageUrl, todayIsoDate } from "@/lib/utils";
+import { formatCurrency, formatPlaceName, resolveImageUrl, todayIsoDate } from "@/lib/utils";
+import { applyFiltersToParams, filtersFromParams, STAY_VALUES } from "@/lib/find-a-room-filters";
+import {
+  availabilityDate,
+  deriveAccessibility,
+  deriveFurnishedState,
+  convertAmount,
+  dominantCurrency,
+  aboveValue,
+  parsePriceFilter,
+  priceStepsFor,
+  humanizeRoomType,
+  compareByRent,
+  effectiveMoveIn,
+  roomMatchesSearch,
+} from "@/lib/find-a-room-search";
 import {
   errorMessage,
   listHostedListings,
-  listPublicListings,
+  getExchangeRates,
+  getVisitorCurrency,
+  listAllPublicListings,
   listRentalApplications,
   getUserPreferences,
   submitRentalApplication,
 } from "@/lib/user-api";
 import { useUserSession } from "@/components/user/UserSessionContext";
+import { ExternalRoomsPanel } from "@/components/user/ExternalRoomsPanel";
+import { ListingReviews } from "@/components/user/ListingReviews";
+import { AreaDistributionMap, type MapArea } from "@/components/user/AreaDistributionMap";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
 
 /** Room representation dynamically mapped from backend listings */
@@ -56,6 +68,9 @@ export interface FindARoomItem {
   roomType: string;
   monthlyRent: number;
   currency: string;
+  /** Public (rounded) map coordinates, when the listing has them. */
+  latitude?: number | null;
+  longitude?: number | null;
   minStayMonths: number;
   availableDate: string;
   roomState: "available" | "offer";
@@ -70,6 +85,9 @@ export interface FindARoomItem {
   description?: string;
   houseRules?: string[];
   ownerName?: string;
+  /** Average star rating and number of reviews from renters who have rented this room. */
+  rating?: number;
+  reviewCount?: number;
 }
 
 const DEFAULT_ROOM_PHOTOS = [
@@ -78,7 +96,7 @@ const DEFAULT_ROOM_PHOTOS = [
   "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=700&q=80",
 ];
 
-function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
+export function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: number): FindARoomItem {
   const resolvedPhotos =
     item.images && item.images.length > 0
       ? (item.images.map(resolveImageUrl).filter(Boolean) as string[])
@@ -94,29 +112,16 @@ function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: num
 
   const currency = item.currency || "INR";
   const minStayMonths = Math.max(1, Math.round((item.minStayNights || 30) / 30));
-  const bathroomType = item.bathrooms && item.bathrooms >= 1 ? "Private" : "Shared";
+  // Private = the room has its own bathroom (the room's own flag, set when the host added it). Older data
+  // without the flag falls back to what the amenities say; a bare bathroom count says nothing (every room
+  // has at least one bathroom in the flat), so it is not used.
+  const amenityText = (item.amenities || []).join(" ").toLowerCase();
+  const bathroomType: "Private" | "Shared" =
+    item.hasEnsuite ?? /attached|en-?suite|private bath/.test(amenityText) ? "Private" : "Shared";
 
-  // Furnished determination
-  const amenitiesLower = (item.amenities || []).map((a) => a.toLowerCase());
-  let furnishedState: "yes" | "part" | "no" | "unknown" = "no";
-  if (
-    amenitiesLower.some(
-      (a) => a.includes("furnished") && !a.includes("part") && !a.includes("unfurnished")
-    )
-  ) {
-    furnishedState = "yes";
-  } else if (amenitiesLower.some((a) => a.includes("part"))) {
-    furnishedState = "part";
-  } else if (amenitiesLower.some((a) => a.includes("unfurnished"))) {
-    furnishedState = "no";
-  } else {
-    furnishedState = "unknown";  // the listing doesn't say
-  }
-
-  // Accessibility tags
-  const accessibility = (item.tags || []).filter(
-    (t) => t.toLowerCase().includes("step-free") || t.toLowerCase().includes("lift")
-  );
+  // What the amenities and tags say about furnishing and accessibility (see lib/find-a-room-search.ts).
+  const furnishedState = deriveFurnishedState(item.amenities || []);
+  const accessibility = deriveAccessibility(item.tags || [], item.amenities || []);
 
   const isAvailable = hosted.available !== false;
   const isOffer = hosted.state === "REVIEW" || hosted.state === "APPROVED";
@@ -133,11 +138,13 @@ function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: num
     area: item.location || item.city || "",
     city: item.city || "",
     roomNumber: item.roomId ? `Room #${item.roomId}` : `Room #${item.id.slice(0, 4)}`,
-    roomType: item.roomType || "Private room",
+    roomType: humanizeRoomType(item.roomType) || "Private room",
     monthlyRent,
     currency,
+    latitude: item.latitude ?? null,
+    longitude: item.longitude ?? null,
     minStayMonths,
-    availableDate: todayIsoDate(),
+    availableDate: availabilityDate(item.availableFrom, todayIsoDate()),
     roomState: isOffer ? "offer" : "available",
     applicationsState: isAvailable ? "open" : "closed",
     furnishedState,
@@ -150,6 +157,8 @@ function mapListingToFindARoomItem(item: PublicListing | HostedListing, idx: num
     description: item.description || "",
     houseRules,
     ownerName: hosted.contactName || "Host",
+    rating: item.rating,
+    reviewCount: item.reviewCount,
   };
 }
 
@@ -158,20 +167,31 @@ export function RentBrowser() {
   // enforces the same rule, so this only keeps the button honest).
   const { user, identityVerified, loading: sessionLoading } = useUserSession();
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
+  // Signing in from the public room pages comes back to the same search in the account area.
+  const loginHref = `/account/login?next=${encodeURIComponent(
+    `/account/rent${searchParams.toString() ? `?${searchParams.toString()}` : ""}`,
+  )}`;
+  // The filters live in the page address, so a refresh, the back button or a shared link keeps the search.
+  const [initial] = useState(() => filtersFromParams(searchParams, todayIsoDate()));
 
   // Search Bar States
-  const [locationInput, setLocationInput] = useState(() => searchParams.get("city") || "");
-  const [activeLocationQuery, setActiveLocationQuery] = useState(() => searchParams.get("city") || "");
-  const [moveInDate, setMoveInDate] = useState(() => todayIsoDate());
-  const [stayMonths, setStayMonths] = useState(0); // 0 = Flexible
+  const [locationInput, setLocationInput] = useState(initial.city);
+  const [activeLocationQuery, setActiveLocationQuery] = useState(initial.city);
+  // The place the OTHER sources are asked about. Unlike the Zoiko Rooms results, which follow every pause in
+  // typing, this changes only when the visitor presses Search, picks a recent search or an area, or arrives with a
+  // place in the address. A source request is spent per place, so half-typed words must never reach it.
+  const [externalCity, setExternalCity] = useState(initial.city);
+  const [moveInDate, setMoveInDate] = useState(initial.moveIn);
+  const [stayMonths, setStayMonths] = useState(initial.stayMonths); // 0 = Flexible
 
   // Recent searches list
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
   // Filter controls
-  const [viewMode, setViewMode] = useState<"list" | "map">("list");
-  const [sortBy, setSortBy] = useState<"best" | "plow" | "phigh" | "soon">("best");
+  const [viewMode, setViewMode] = useState<"list" | "map">(initial.view);
+  const [sortBy, setSortBy] = useState<"best" | "plow" | "phigh" | "soon">(initial.sortBy);
   // Settings > Privacy "Personalised recommendations" (on unless switched off).
   const [personalized, setPersonalized] = useState(false);
   useEffect(() => {
@@ -180,16 +200,48 @@ export function RentBrowser() {
       .then((p) => setPersonalized(p.personalizedRecommendations))
       .catch(() => setPersonalized(false));
   }, [user]);
-  const [priceFilter, setPriceFilter] = useState("all");
-  const [roomTypeFilter, setRoomTypeFilter] = useState("all");
-  const [furnishedFilter, setFurnishedFilter] = useState("all");
-  const [availabilityFilter, setAvailabilityFilter] = useState("all");
+  const [priceFilter, setPriceFilter] = useState(initial.price);
+  const [roomTypeFilter, setRoomTypeFilter] = useState(initial.roomType);
+  const [furnishedFilter, setFurnishedFilter] = useState(initial.furnished);
+  const [availabilityFilter, setAvailabilityFilter] = useState(initial.availability);
 
-  // More filters checkboxes
-  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
-  const [selectedBathrooms, setSelectedBathrooms] = useState<string[]>([]);
-  const [selectedAmenities, setSelectedAmenities] = useState<string[]>([]);
-  const [selectedAccessibility, setSelectedAccessibility] = useState<string[]>([]);
+  // More filters checkboxes (open if any of them was saved in the address)
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(
+    initial.bathrooms.length + initial.amenities.length + initial.accessibility.length > 0,
+  );
+  const [selectedBathrooms, setSelectedBathrooms] = useState<string[]>(initial.bathrooms);
+  const [selectedAmenities, setSelectedAmenities] = useState<string[]>(initial.amenities);
+  const [selectedAccessibility, setSelectedAccessibility] = useState<string[]>(initial.accessibility);
+
+  // Write every change of a filter back into the address (replace, so the back button isn't flooded).
+  useEffect(() => {
+    const today = todayIsoDate();
+    const next = applyFiltersToParams(
+      new URLSearchParams(searchParams.toString()),
+      {
+        city: activeLocationQuery,
+        price: priceFilter,
+        roomType: roomTypeFilter,
+        furnished: furnishedFilter,
+        availability: availabilityFilter,
+        moveIn: moveInDate,
+        stayMonths,
+        sortBy,
+        view: viewMode,
+        bathrooms: selectedBathrooms,
+        amenities: selectedAmenities,
+        accessibility: selectedAccessibility,
+      },
+      today,
+    ).toString();
+    if (next === searchParams.toString()) return;
+    router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
+    // Only the filters should trigger this -- not the address they have just written.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeLocationQuery, priceFilter, roomTypeFilter, furnishedFilter, availabilityFilter, moveInDate,
+    stayMonths, sortBy, viewMode, selectedBathrooms, selectedAmenities, selectedAccessibility,
+  ]);
 
   // User interactions
   const [savedRooms, setSavedRooms] = useState<Record<string, boolean>>({});
@@ -198,7 +250,7 @@ export function RentBrowser() {
 
   // Modals & Drawers
   const [drawerRoom, setDrawerRoom] = useState<FindARoomItem | null>(null);
-  const [drawerTab, setDrawerTab] = useState<"overview" | "amenities" | "availability" | "rules" | "about">("overview");
+  const [drawerTab, setDrawerTab] = useState<"overview" | "amenities" | "availability" | "rules" | "reviews" | "about">("overview");
 
   const [applyModalRoom, setApplyModalRoom] = useState<FindARoomItem | null>(null);
   const [applyMessage, setApplyMessage] = useState("");
@@ -247,7 +299,7 @@ export function RentBrowser() {
   useEffect(() => {
     setLoadingBackend(true);
     Promise.all([
-      listPublicListings({ limit: 100 }).catch(() => null),
+      listAllPublicListings().catch(() => null),
       listHostedListings().catch(() => []),
       listRentalApplications().catch(() => []),
     ])
@@ -270,10 +322,8 @@ export function RentBrowser() {
         // 3. Map user applications
         if (Array.isArray(applications) && applications.length > 0) {
           const appliedMap: Record<string, boolean> = {};
-          applications.forEach((a) => {
-            if (a.status !== "WITHDRAWN") {
-              appliedMap[String(a.listingId)] = true;
-            }
+          listingsWithOpenApplication(applications).forEach((listingId) => {
+            appliedMap[listingId] = true;
           });
           setAppliedRooms((prev) => ({ ...prev, ...appliedMap }));
         }
@@ -281,11 +331,20 @@ export function RentBrowser() {
       .finally(() => setLoadingBackend(false));
   }, []);
 
+  // Search as the visitor types: apply the text a moment after they stop (Enter / Search still apply it at once).
+  useEffect(() => {
+    const typed = locationInput.trim();
+    if (typed === activeLocationQuery) return;
+    const timer = setTimeout(() => setActiveLocationQuery(typed), 350);
+    return () => clearTimeout(timer);
+  }, [locationInput, activeLocationQuery]);
+
   // Execute Search query
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = locationInput.trim();
     setActiveLocationQuery(q);
+    setExternalCity(q);
     if (q && !recentSearches.includes(q)) {
       setRecentSearches((prev) => [q, ...prev.slice(0, 3)]);
     }
@@ -294,6 +353,7 @@ export function RentBrowser() {
   const handlePickRecent = (item: string) => {
     setLocationInput(item);
     setActiveLocationQuery(item);
+    setExternalCity(item);
   };
 
   const handleClearRecent = () => {
@@ -301,14 +361,18 @@ export function RentBrowser() {
     showToast("Recent searches cleared");
   };
 
-  // Discovered room types
+  // Room types that actually exist on the platform (plus the one currently chosen, so a saved link still
+  // shows its selection). Compared case-insensitively, so "Private room" is listed once.
   const availableRoomTypes = useMemo(() => {
-    const set = new Set<string>(["En-suite", "Studio", "Single", "Double", "Private room"]);
-    allRooms.forEach((r) => {
-      if (r.roomType) set.add(r.roomType);
-    });
-    return Array.from(set);
-  }, [allRooms]);
+    const seen = new Map<string, string>();
+    const add = (type: string) => {
+      const key = type.trim().toLowerCase();
+      if (key && key !== "all" && !seen.has(key)) seen.set(key, type.trim());
+    };
+    allRooms.forEach((r) => add(r.roomType));
+    add(roomTypeFilter);
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [allRooms, roomTypeFilter]);
 
   // Filter & match logic
   // Cities the renter has shown interest in: rooms they applied to and places they searched.
@@ -318,67 +382,65 @@ export function RentBrowser() {
     return new Set([...cities, ...recentSearches].map((c) => c.trim().toLowerCase()).filter(Boolean));
   }, [personalized, allRooms, appliedRooms, recentSearches]);
 
+  // Indicative exchange rates, so a £ room can be compared with a ₹ budget. Without them (a failed
+  // request), only rooms in the limit's own currency are compared.
+  const [rates, setRates] = useState<{ usdPerUnit: Record<string, number>; asOf: string | null } | null>(null);
+  useEffect(() => {
+    getExchangeRates()
+      .then((r) => setRates({ usdPerUnit: r.usdPerUnit, asOf: r.asOf }))
+      .catch(() => setRates(null));
+  }, []);
+
+  // The currency the visitor most likely thinks in, from their location (see GET /api/public/visitor-currency):
+  // not fixed to any one currency. Null until known, or when nothing usable was found.
+  const [visitorCurrency, setVisitorCurrency] = useState<string | null>(null);
+  useEffect(() => {
+    const region = typeof navigator !== "undefined" ? (navigator.language.split("-")[1] ?? "").slice(0, 2) : "";
+    const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
+    getVisitorCurrency(region, tz)
+      .then((r) => setVisitorCurrency(r.currency))
+      .catch(() => setVisitorCurrency(null));
+  }, []);
+
+  // Price limits are offered in the visitor's own currency (detected from their location). Rooms listed in
+  // other currencies are compared at the indicative rates. If the visitor's currency can't be detected or
+  // compared, fall back to the currency of the rooms in the place being searched (£ for London, ₹ for Mumbai).
+  const priceCurrency = useMemo(() => {
+    if (visitorCurrency && rates?.usdPerUnit?.[visitorCurrency]) return visitorCurrency;
+    const inPlace = allRooms.filter((r) =>
+      roomMatchesSearch(r, {
+        query: activeLocationQuery, price: "all", priceCurrency: "", roomType: "all", furnished: "all",
+        availability: "all", moveIn: "", stayMonths: 0, bathrooms: [], amenities: [], accessibility: [],
+      }),
+    );
+    return dominantCurrency(inPlace.length > 0 ? inPlace : allRooms);
+  }, [allRooms, activeLocationQuery, visitorCurrency, rates]);
+
   const filteredRooms = useMemo(() => {
-    const q = activeLocationQuery.toLowerCase().trim();
+    const criteria = {
+      query: activeLocationQuery,
+      price: priceFilter,
+      priceCurrency,
+      rates: rates?.usdPerUnit ?? null,
+      roomType: roomTypeFilter,
+      furnished: furnishedFilter,
+      availability: availabilityFilter,
+      // A move-in date in the past counts as today -- no room can be moved into yesterday.
+      moveIn: effectiveMoveIn(moveInDate, todayIsoDate()),
+      stayMonths,
+      bathrooms: selectedBathrooms,
+      amenities: selectedAmenities,
+      accessibility: selectedAccessibility,
+    };
+    const rateTable = rates?.usdPerUnit ?? null;
 
     return allRooms
-      .filter((r) => {
-        // Location text filter
-        if (q && q !== "all") {
-          const matchArea = r.area.toLowerCase().includes(q);
-          const matchCity = r.city.toLowerCase().includes(q);
-          const matchTitle = r.title.toLowerCase().includes(q);
-          if (!matchArea && !matchCity && !matchTitle) {
-            return false;
-          }
-        }
-
-        // Price filter
-        if (priceFilter !== "all") {
-          const max = Number(priceFilter);
-          if (r.monthlyRent > max) return false;
-        }
-
-        // Room Type filter
-        if (roomTypeFilter !== "all" && r.roomType.toLowerCase() !== roomTypeFilter.toLowerCase()) {
-          return false;
-        }
-
-        // Furnished filter
-        if (furnishedFilter !== "all" && r.furnishedState !== furnishedFilter) {
-          return false;
-        }
-
-        // Availability filter
-        if (availabilityFilter === "date" && r.availableDate > moveInDate) {
-          return false;
-        }
-
-        // Bathroom filter
-        if (selectedBathrooms.length > 0 && !selectedBathrooms.includes(r.bathroomType)) {
-          return false;
-        }
-
-        // Amenities filter
-        if (selectedAmenities.length > 0) {
-          const hasAll = selectedAmenities.every((a) =>
-            r.amenities.some((am) => am.toLowerCase().includes(a.toLowerCase()))
-          );
-          if (!hasAll) return false;
-        }
-
-        // Accessibility filter
-        if (selectedAccessibility.length > 0) {
-          const hasAll = selectedAccessibility.every((acc) => r.accessibility.includes(acc));
-          if (!hasAll) return false;
-        }
-
-        return true;
-      })
+      .filter((r) => roomMatchesSearch(r, criteria))
       .sort((a, b) => {
-        if (sortBy === "plow") return a.monthlyRent - b.monthlyRent;
-        if (sortBy === "phigh") return b.monthlyRent - a.monthlyRent;
-        if (sortBy === "soon") return a.availableDate.localeCompare(b.availableDate);
+        // Rents are compared in one currency (the price filter's), not as bare numbers across currencies.
+        if (sortBy === "plow") return compareByRent(a, b, priceCurrency, rateTable);
+        if (sortBy === "phigh") return compareByRent(a, b, priceCurrency, rateTable, "desc");
+        if (sortBy === "soon") return a.availableDate.localeCompare(b.availableDate) || compareByRent(a, b, priceCurrency, rateTable);
 
         // Best match algorithm. With personalised recommendations on, rooms in
         // cities the renter applied to or searched come first -- but never ahead
@@ -395,6 +457,8 @@ export function RentBrowser() {
     allRooms,
     preferredCities,
     activeLocationQuery,
+    priceCurrency,
+    rates,
     priceFilter,
     roomTypeFilter,
     furnishedFilter,
@@ -408,6 +472,62 @@ export function RentBrowser() {
   ]);
 
   const isZeroState = filteredRooms.length === 0;
+
+  // The rent as the visitor reads it: in the price filter's currency (at the indicative rates), with the room's own
+  // listed amount kept beside it, so the filter (₹) and the cards (£) never disagree by eye. With no rate, the listed
+  // amount is shown as it is.
+  const rentView = (room: { monthlyRent: number; currency: string }): { main: string; listed: string | null } => {
+    const listed = formatCurrency(room.monthlyRent, room.currency);
+    if (room.currency === priceCurrency) return { main: listed, listed: null };
+    const converted = convertAmount(room.monthlyRent, room.currency, priceCurrency, rates?.usdPerUnit);
+    if (converted === null) return { main: listed, listed: null };
+    return { main: `≈ ${formatCurrency(Math.round(converted), priceCurrency)}`, listed };
+  };
+
+  // "Up to £500" -- plus the saved limit itself, if it isn't one of the usual steps.
+  const priceOptions = useMemo(() => {
+    const steps = priceStepsFor(priceCurrency, rates?.usdPerUnit);
+    const chosen = parsePriceFilter(priceFilter);
+    const saved = chosen.kind === "upto" && !steps.includes(chosen.limit) ? chosen.limit : null;
+    const values = saved !== null ? [...steps, saved].sort((a, b) => a - b) : steps;
+    // The last option: rooms dearer than the highest step, so no room is ever out of reach of the filter.
+    const top = Math.max(...values);
+    return [
+      { value: "all", label: "Any price" },
+      ...values.map((v) => ({ value: String(v), label: `Up to ${formatCurrency(v, priceCurrency)}` })),
+      { value: aboveValue(top), label: `Above ${formatCurrency(top, priceCurrency)}` },
+      // A saved "above" limit from another currency's ladder stays selectable instead of showing a blank dropdown.
+      ...(chosen.kind === "above" && chosen.floor !== top
+        ? [{ value: aboveValue(chosen.floor), label: `Above ${formatCurrency(chosen.floor, priceCurrency)}` }]
+        : []),
+    ];
+  }, [priceCurrency, priceFilter, rates]);
+
+  // With a limit set, rooms in another currency are compared at indicative rates -- or left out when
+  // there is no rate for them. Say which, so the visitor isn't surprised.
+  const { convertedByRate, hiddenByCurrency } = useMemo(() => {
+    if (priceFilter === "all") return { convertedByRate: 0, hiddenByCurrency: 0 };
+    const others = allRooms.filter((r) => r.currency !== priceCurrency);
+    const hidden = others.filter((r) => convertAmount(r.monthlyRent, r.currency, priceCurrency, rates?.usdPerUnit) === null).length;
+    return { convertedByRate: others.length - hidden, hiddenByCurrency: hidden };
+  }, [allRooms, priceFilter, priceCurrency, rates]);
+
+  const anyFilterActive =
+    Boolean(activeLocationQuery.trim()) || priceFilter !== "all" || roomTypeFilter !== "all" || furnishedFilter !== "all" ||
+    availabilityFilter !== "all" || selectedBathrooms.length + selectedAmenities.length + selectedAccessibility.length > 0;
+
+  const resetFilters = () => {
+    setLocationInput("");
+    setActiveLocationQuery("");
+    setExternalCity("");
+    setPriceFilter("all");
+    setRoomTypeFilter("all");
+    setFurnishedFilter("all");
+    setAvailabilityFilter("all");
+    setSelectedBathrooms([]);
+    setSelectedAmenities([]);
+    setSelectedAccessibility([]);
+  };
 
   // Toggle Save Room
   const handleToggleSave = (room: FindARoomItem, e?: React.MouseEvent) => {
@@ -429,7 +549,7 @@ export function RentBrowser() {
   const handleOpenApply = (room: FindARoomItem, e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!user) {
-      router.push("/account/login");
+      router.push(loginHref);
       return;
     }
     if (!identityVerified) return;
@@ -462,21 +582,35 @@ export function RentBrowser() {
     }
   };
 
-  // Map view areas computed dynamically from actual rooms
-  const dynamicMapAreas = useMemo(() => {
-    const counts: Record<string, number> = {};
+  // Map view areas computed from the rooms on screen: one marker per area, at the middle of its rooms.
+  const { mapAreas, roomsWithoutPin } = useMemo(() => {
+    const groups = new Map<string, { count: number; lat: number; lng: number; pinned: number }>();
+    let unpinned = 0;
     filteredRooms.forEach((r) => {
-      const mainArea = r.area.split(" · ")[0].trim() || r.city || "Central";
-      counts[mainArea] = (counts[mainArea] || 0) + 1;
+      const name = r.area.split(" · ")[0].trim() || r.city || "Central";
+      const g = groups.get(name) ?? { count: 0, lat: 0, lng: 0, pinned: 0 };
+      g.count += 1;
+      if (typeof r.latitude === "number" && typeof r.longitude === "number") {
+        g.lat += r.latitude;
+        g.lng += r.longitude;
+        g.pinned += 1;
+      } else {
+        unpinned += 1;
+      }
+      groups.set(name, g);
     });
-    return counts;
+    const areas: MapArea[] = [];
+    groups.forEach((g, name) => {
+      if (g.pinned > 0) areas.push({ name, count: g.count, latitude: g.lat / g.pinned, longitude: g.lng / g.pinned });
+    });
+    return { mapAreas: areas, roomsWithoutPin: unpinned };
   }, [filteredRooms]);
 
   return (
     <div className="space-y-6">
       {/* 1. Hero Search Section */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <h1 className="font-heading text-3xl sm:text-4xl font-extrabold text-[#0E2F73] dark:text-white tracking-tight">
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-8 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <h1 className="font-heading text-2xl sm:text-4xl font-extrabold text-[#0E2F73] dark:text-white tracking-tight">
           Find a Room
         </h1>
         <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl">
@@ -486,10 +620,10 @@ export function RentBrowser() {
         {/* Unified Search Bar */}
         <form
           onSubmit={handleSearchSubmit}
-          className="mt-6 grid grid-cols-1 md:grid-cols-[2fr_1fr_1fr_auto] rounded-2xl border border-slate-300 bg-white shadow-[0px_12px_30px_0px_rgba(14,47,115,0.08)] overflow-hidden dark:border-slate-700 dark:bg-slate-800/90"
+          className="mt-4 sm:mt-6 grid grid-cols-2 md:grid-cols-[2fr_1fr_1fr_auto] rounded-2xl border border-slate-300 bg-white shadow-[0px_12px_30px_0px_rgba(14,47,115,0.08)] overflow-hidden dark:border-slate-700 dark:bg-slate-800/90"
         >
           {/* Location field */}
-          <div className="flex flex-col justify-center px-4 py-3 sm:px-5">
+          <div className="col-span-2 md:col-span-1 flex flex-col justify-center px-3 py-2.5 sm:px-5 sm:py-3">
             <label className="text-[11px] font-extrabold uppercase tracking-wide text-[#0E2F73] dark:text-blue-300">
               Location
             </label>
@@ -505,8 +639,8 @@ export function RentBrowser() {
             </div>
           </div>
 
-          {/* Move-in Date field */}
-          <div className="border-t md:border-t-0 md:border-l border-slate-200 px-4 py-3 sm:px-5 flex flex-col justify-center dark:border-slate-700">
+          {/* Move-in Date field (beside Stay on phones) */}
+          <div className="min-w-0 border-t md:border-t-0 md:border-l border-slate-200 px-3 py-2.5 sm:px-5 sm:py-3 flex flex-col justify-center dark:border-slate-700">
             <label className="text-[11px] font-extrabold uppercase tracking-wide text-[#0E2F73] dark:text-blue-300">
               Move-in
             </label>
@@ -514,15 +648,21 @@ export function RentBrowser() {
               <Calendar className="h-4 w-4 text-[#0E2F73] shrink-0 dark:text-blue-400" />
               <input
                 type="date"
+                min={todayIsoDate()}
                 value={moveInDate}
-                onChange={(e) => setMoveInDate(e.target.value)}
+                onChange={(e) => {
+                  // Picking a move-in date shows the rooms that are available by then (the Availability
+                  // filter can still be set back to "Any"); clearing the date lifts the filter.
+                  setMoveInDate(e.target.value);
+                  setAvailabilityFilter(e.target.value ? "date" : "all");
+                }}
                 className="w-full bg-transparent text-sm sm:text-base font-bold text-slate-900 focus:outline-none dark:text-white"
               />
             </div>
           </div>
 
           {/* Stay Duration field */}
-          <div className="border-t md:border-t-0 md:border-l border-slate-200 px-4 py-3 sm:px-5 flex flex-col justify-center dark:border-slate-700">
+          <div className="min-w-0 border-t border-l md:border-t-0 border-slate-200 px-3 py-2.5 sm:px-5 sm:py-3 flex flex-col justify-center dark:border-slate-700">
             <label className="text-[11px] font-extrabold uppercase tracking-wide text-[#0E2F73] dark:text-blue-300">
               Stay
             </label>
@@ -533,19 +673,21 @@ export function RentBrowser() {
                 onChange={(e) => setStayMonths(Number(e.target.value))}
                 className="w-full bg-transparent text-sm sm:text-base font-bold text-slate-900 focus:outline-none dark:text-white"
               >
-                <option value={0}>Flexible</option>
-                <option value={3}>3 months</option>
-                <option value={6}>6 months</option>
-                <option value={12}>12 months</option>
+                {/* A stay typed in the app (e.g. 7 months) still shows here. */}
+                {[...STAY_VALUES, ...((STAY_VALUES as readonly number[]).includes(stayMonths) ? [] : [stayMonths])].map((v) => (
+                  <option key={v} value={v}>
+                    {v === 0 ? "Flexible" : v === 1 ? "1 month" : `${v} months`}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
           {/* Search Button */}
-          <div className="border-t md:border-t-0 p-2 flex items-center justify-center">
+          <div className="col-span-2 md:col-span-1 border-t md:border-t-0 p-2 flex items-center justify-center">
             <button
               type="submit"
-              className="flex w-full md:w-auto items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-6 py-3.5 text-sm sm:text-base font-bold text-white shadow-xs transition-colors hover:bg-[#0B2560]"
+              className="flex w-full md:w-auto items-center justify-center gap-2 rounded-xl bg-[#0E2F73] px-6 py-3 sm:py-3.5 text-sm sm:text-base font-bold text-white shadow-xs transition-colors hover:bg-[#0B2560]"
             >
               <Search className="h-4 w-4" />
               <span>Search</span>
@@ -578,7 +720,7 @@ export function RentBrowser() {
         )}
 
         {/* Trust Badges Strip */}
-        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-200 pt-4 text-xs font-bold text-[#0E2F73] dark:border-slate-800 dark:text-blue-300">
+        <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-200 pt-3 text-[11px] font-bold sm:mt-5 sm:flex sm:flex-wrap sm:items-center sm:gap-x-6 sm:pt-4 sm:text-xs text-[#0E2F73] dark:border-slate-800 dark:text-blue-300">
           <div className="flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 text-[#0E2F73] dark:text-blue-400" />
             <span>Verified properties</span>
@@ -607,6 +749,15 @@ export function RentBrowser() {
               : isZeroState
               ? "0 rooms match your search"
               : `${filteredRooms.length} room${filteredRooms.length === 1 ? "" : "s"} match your search`}
+            {anyFilterActive && !loadingBackend && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="ml-3 align-middle text-xs font-bold text-[#0E2F73] underline underline-offset-2 hover:text-[#D80B0B] dark:text-blue-300"
+              >
+                Clear filters
+              </button>
+            )}
           </h2>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -659,22 +810,28 @@ export function RentBrowser() {
           </div>
         </div>
 
+        {convertedByRate > 0 && (
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-400" role="status">
+            The price limit is in {priceCurrency}. Rooms listed in another currency are compared using approximate exchange
+            rates{rates?.asOf ? ` (${rates.asOf})` : ""}, so treat the edge of the limit as a guide. Prices on each room stay in its own currency.
+          </p>
+        )}
+        {hiddenByCurrency > 0 && (
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-400" role="status">
+            {hiddenByCurrency} room{hiddenByCurrency === 1 ? "" : "s"} listed in a currency we can&apos;t compare with {priceCurrency}{" "}
+            {hiddenByCurrency === 1 ? "is" : "are"} hidden. Choose &ldquo;Any price&rdquo; to see {hiddenByCurrency === 1 ? "it" : "them"}.
+          </p>
+        )}
+
         {/* Filter Pills / Dropdowns Row */}
         <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-x-2.5 gap-y-2.5 sm:gap-3 items-end">
             {/* Price Filter */}
             <RoundedFilterDropdown
               label="Price (per month)"
               value={priceFilter}
               onChange={setPriceFilter}
-              options={[
-                { value: "all", label: "Any price" },
-                { value: "20000", label: "Up to ₹20,000" },
-                { value: "25000", label: "Up to ₹25,000" },
-                { value: "30000", label: "Up to ₹30,000" },
-                { value: "50000", label: "Up to ₹50,000" },
-                { value: "100000", label: "Up to ₹100,000" },
-              ]}
+              options={priceOptions}
               size="sm"
             />
 
@@ -712,7 +869,6 @@ export function RentBrowser() {
               options={[
                 { value: "all", label: "Any" },
                 { value: "date", label: "By my move-in date" },
-                { value: "future", label: "Later is fine" },
               ]}
               size="sm"
             />
@@ -827,59 +983,16 @@ export function RentBrowser() {
           </div>
 
           <div className="mt-4 relative w-full overflow-hidden rounded-2xl bg-gradient-to-b from-[#F7F9FD] to-[#EEF3FA] dark:from-slate-950 dark:to-slate-900 border border-slate-200 dark:border-slate-800">
-            {Object.keys(dynamicMapAreas).length > 0 ? (
-              <svg viewBox="0 0 900 380" className="w-full h-auto">
-                <defs>
-                  <radialGradient id="mapDotGrad" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stopColor="#D80B0B" stopOpacity="0.8" />
-                    <stop offset="100%" stopColor="#0E2F73" stopOpacity="0.9" />
-                  </radialGradient>
-                </defs>
-
-                {/* Grid guidelines */}
-                <path d="M 50 190 Q 450 170 850 190" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="4 4" fill="none" opacity="0.4" />
-                <path d="M 200 60 Q 450 320 700 60" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="4 4" fill="none" opacity="0.4" />
-
-                {Object.entries(dynamicMapAreas).map(([areaName, count], idx) => {
-                  const total = Object.keys(dynamicMapAreas).length;
-                  const stepX = 700 / Math.max(1, total);
-                  const x = 120 + idx * stepX;
-                  const y = 140 + (idx % 2 === 0 ? -40 : 40);
-                  const radius = Math.min(48, Math.max(26, 22 + count * 5));
-
-                  return (
-                    <g
-                      key={areaName}
-                      className="cursor-pointer transition-transform duration-200 hover:scale-105"
-                      onClick={() => {
-                        setLocationInput(areaName);
-                        setActiveLocationQuery(areaName);
-                        showToast(`Filtered by ${areaName}`);
-                      }}
-                    >
-                      <circle cx={x} cy={y} r={radius} fill="url(#mapDotGrad)" className="opacity-80" />
-                      <circle cx={x} cy={y} r={radius - 4} fill="#FFFFFF" opacity="0.9" />
-                      <text x={x} y={y - 2} textAnchor="middle" fontSize="14" fontWeight="800" fill="#0E2F73">
-                        {count}
-                      </text>
-                      <text x={x} y={y + 12} textAnchor="middle" fontSize="9" fontWeight="700" fill="#64748B">
-                        ROOMS
-                      </text>
-                      <text
-                        x={x}
-                        y={y + radius + 16}
-                        textAnchor="middle"
-                        fontSize="12"
-                        fontWeight="700"
-                        fill="#0B1B3F"
-                        className="dark:fill-white font-sans"
-                      >
-                        {areaName}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
+            {mapAreas.length > 0 ? (
+              <AreaDistributionMap
+                areas={mapAreas}
+                onSelect={(areaName) => {
+                  setLocationInput(areaName);
+                  setActiveLocationQuery(areaName);
+                  setExternalCity(areaName);
+                  showToast(`Filtered by ${areaName}`);
+                }}
+              />
             ) : (
               <div className="py-20 flex flex-col items-center justify-center text-center">
                 <MapPin className="h-10 w-10 text-slate-400" />
@@ -890,7 +1003,7 @@ export function RentBrowser() {
             )}
           </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            ⓘ Circles show approximate areas only — exact addresses are verified and shared at later stages.
+            ⓘ Markers show approximate areas only — exact addresses are verified and shared at later stages.{roomsWithoutPin > 0 ? ` ${roomsWithoutPin} room${roomsWithoutPin === 1 ? "" : "s"} without a map location ${roomsWithoutPin === 1 ? "isn’t" : "aren’t"} shown here.` : ""}
           </p>
         </section>
       )}
@@ -914,17 +1027,7 @@ export function RentBrowser() {
             {allRooms.length > 0 ? (
               <button
                 type="button"
-                onClick={() => {
-                  setLocationInput("");
-                  setActiveLocationQuery("");
-                  setPriceFilter("all");
-                  setRoomTypeFilter("all");
-                  setFurnishedFilter("all");
-                  setAvailabilityFilter("all");
-                  setSelectedBathrooms([]);
-                  setSelectedAmenities([]);
-                  setSelectedAccessibility([]);
-                }}
+                onClick={resetFilters}
                 className="rounded-xl bg-[#0E2F73] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#0B2560] transition-colors"
               >
                 Clear all filters
@@ -950,6 +1053,20 @@ export function RentBrowser() {
               <span>Save search for alerts</span>
             </button>
           </div>
+
+          {/* ZR-SEARCH-003: only after a genuine zero result, and only if the visitor opts in. */}
+          {/* The external rooms have their own filter bar (rent, type, bedrooms, bathrooms, size, age). The filters
+              above are for Zoiko Rooms listings only. Changing either never asks a source for anything new. */}
+          {/* Typing alone does not ask other sources about the place; the shared panel's button does. */}
+          {!loadingBackend && (
+            <ExternalRoomsPanel
+              query={activeLocationQuery}
+              city={externalCity}
+              onSearchCity={setExternalCity}
+              displayCurrency={priceCurrency}
+              rates={rates?.usdPerUnit ?? null}
+            />
+          )}
         </section>
       ) : (
         /* 2-Column Grid of Horizontal Room Cards Matching Figma Exactly */
@@ -974,7 +1091,7 @@ export function RentBrowser() {
               const weeks = Math.max(1, Math.round(diffDays / 7));
               mismatchNote = `Not an exact match — available ${weeks} ${weeks === 1 ? "week" : "weeks"} after your move-in`;
             } else if (stayMonths && room.minStayMonths > stayMonths) {
-              mismatchNote = `Minimum stay ${room.minStayMonths} months is longer than your ${stayMonths}-month stay`;
+              mismatchNote = `Minimum stay ${room.minStayMonths} ${room.minStayMonths === 1 ? "month" : "months"} is longer than your ${stayMonths}-month stay`;
             }
 
             return (
@@ -1007,7 +1124,7 @@ export function RentBrowser() {
                         </h3>
                         <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                           <MapPin className="h-3 w-3 text-slate-400" />
-                          <span>Approx. location: {room.area}</span>
+                          <span>Approx. location: {formatPlaceName(room.area)}</span>
                         </p>
                       </div>
 
@@ -1066,6 +1183,17 @@ export function RentBrowser() {
                       </p>
                     )}
 
+                    {/* Renter rating */}
+                    {(room.reviewCount ?? 0) > 0 && (
+                      <p className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                        <span>{(room.rating ?? 0).toFixed(1)}</span>
+                        <span className="font-normal text-slate-500 dark:text-slate-400">
+                          ({room.reviewCount} review{room.reviewCount === 1 ? "" : "s"})
+                        </span>
+                      </p>
+                    )}
+
                     {/* Specs summary */}
                     <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 line-clamp-1">
                       {[room.roomType, ...room.amenities].join(" · ")}
@@ -1076,10 +1204,10 @@ export function RentBrowser() {
                   <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
                     <div>
                       <p className="font-heading text-lg font-extrabold text-[#0E2F73] dark:text-white">
-                        {formatCurrency(room.monthlyRent, room.currency)}
+                        {rentView(room).main}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        / month · Minimum {room.minStayMonths} months
+                        / month{rentView(room).listed ? ` (listed at ${rentView(room).listed})` : ""} · Minimum {room.minStayMonths} {room.minStayMonths === 1 ? "month" : "months"}
                       </p>
                     </div>
 
@@ -1108,7 +1236,9 @@ export function RentBrowser() {
 
       {/* 5. Bottom Footnote */}
       <p className="text-xs text-slate-500 dark:text-slate-400">
-        Prices are shown in each listing’s currency. Locations are approximate until later stages of your application.
+        Prices are shown in each listing’s currency. Locations are approximate until later stages of your application.{" "}
+        Price limits use the currency of your location (
+        <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer" className="underline">IP geolocation by DB-IP</a>).
       </p>
 
       {/* 6. Slide-Over Room Detail Drawer */}
@@ -1135,7 +1265,7 @@ export function RentBrowser() {
                   </h3>
                   <p className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 mt-1">
                     <MapPin className="h-3.5 w-3.5" />
-                    <span>{drawerRoom.area} · {drawerRoom.city}</span>
+                    <span>{formatPlaceName(drawerRoom.area)} · {formatPlaceName(drawerRoom.city)}</span>
                   </p>
                 </div>
 
@@ -1186,12 +1316,12 @@ export function RentBrowser() {
                     <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
                       Monthly Rent:{" "}
                       <strong className="text-2xl font-extrabold text-[#0E2F73] dark:text-white">
-                        {formatCurrency(drawerRoom.monthlyRent, drawerRoom.currency)}
+                        {rentView(drawerRoom).main}
                       </strong>
-                      <span className="text-xs font-normal"> / month</span>
+                      <span className="text-xs font-normal"> / month{rentView(drawerRoom).listed ? ` (listed at ${rentView(drawerRoom).listed})` : ""}</span>
                     </p>
                     <p className="text-xs text-slate-500">
-                      Min stay: {drawerRoom.minStayMonths} months · Available: {drawerRoom.availableDate}
+                      Min stay: {drawerRoom.minStayMonths} {drawerRoom.minStayMonths === 1 ? "month" : "months"} · Available: {drawerRoom.availableDate}
                     </p>
                   </div>
 
@@ -1214,12 +1344,13 @@ export function RentBrowser() {
                     { id: "amenities", label: "Amenities" },
                     { id: "availability", label: "Availability" },
                     { id: "rules", label: "House Rules" },
+                    { id: "reviews", label: `Reviews${drawerRoom.reviewCount ? ` (${drawerRoom.reviewCount})` : ""}` },
                     { id: "about", label: "About the Property" },
                   ].map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setDrawerTab(tab.id as "overview" | "amenities" | "availability" | "rules" | "about")}
+                      onClick={() => setDrawerTab(tab.id as "overview" | "amenities" | "availability" | "rules" | "reviews" | "about")}
                       className={`pb-2.5 px-3 border-b-2 transition-colors ${
                         drawerTab === tab.id
                           ? "border-[#0E2F73] text-[#0E2F73] dark:border-blue-400 dark:text-blue-400"
@@ -1295,7 +1426,7 @@ export function RentBrowser() {
                         </div>
                         <div className="flex justify-between">
                           <span className="font-semibold text-slate-500">Minimum stay:</span>
-                          <span className="font-bold text-[#0E2F73] dark:text-white">{drawerRoom.minStayMonths} months</span>
+                          <span className="font-bold text-[#0E2F73] dark:text-white">{drawerRoom.minStayMonths} {drawerRoom.minStayMonths === 1 ? "month" : "months"}</span>
                         </div>
                         <div className="flex justify-between">
                           <span className="font-semibold text-slate-500">Application status:</span>
@@ -1326,6 +1457,8 @@ export function RentBrowser() {
                       </ul>
                     </div>
                   )}
+
+                  {drawerTab === "reviews" && <ListingReviews listingId={drawerRoom.listingId} />}
 
                   {drawerTab === "about" && (
                     <div className="space-y-3">
@@ -1369,7 +1502,7 @@ export function RentBrowser() {
                   </button>
                 ) : sessionLoading ? null : (
                   <Link
-                    href={user ? "/account/identity" : "/account/login"}
+                    href={user ? "/account/identity" : loginHref}
                     className="flex items-center gap-2 rounded-xl border border-[#D80B0B] px-4 py-2.5 text-xs font-bold text-[#D80B0B] hover:bg-red-50 dark:hover:bg-red-950/30"
                   >
                     <ShieldCheck className="h-4 w-4" />
@@ -1398,7 +1531,7 @@ export function RentBrowser() {
                     Apply for {applyModalRoom.title}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {applyModalRoom.area} · {formatCurrency(applyModalRoom.monthlyRent, applyModalRoom.currency)} / month
+                    {formatPlaceName(applyModalRoom.area)} · {formatCurrency(applyModalRoom.monthlyRent, applyModalRoom.currency)} / month
                   </p>
                 </div>
                 <button
@@ -1418,6 +1551,7 @@ export function RentBrowser() {
                   <input
                     type="date"
                     required
+                    min={todayIsoDate()}
                     value={applyDesiredMoveIn}
                     onChange={(e) => setApplyDesiredMoveIn(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-300 p-2.5 text-xs font-semibold focus:border-[#0E2F73] focus:outline-none dark:border-slate-700 dark:bg-slate-800"

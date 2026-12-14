@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.crud import notification as notif_crud
 from app.crud.ids import new_id
 from app.models.listing import Listing
 from app.models.occupancy import Occupancy
@@ -16,6 +17,18 @@ def list_reviews_for_listing(db: Session, listing_id: str) -> list[ReviewRead]:
         select(Review)
         .options(joinedload(Review.listing), joinedload(Review.guest))
         .where(Review.listing_id == listing_id)
+        .order_by(Review.date.desc())
+    )
+    return [to_review_read(r) for r in reviews]
+
+
+def list_reviews_by_guest(db: Session, guest_id: str) -> list[ReviewRead]:
+    """The reviews one renter has written -- lets their own screen show a
+    listing as already reviewed instead of offering the form again."""
+    reviews = db.scalars(
+        select(Review)
+        .options(joinedload(Review.listing), joinedload(Review.guest))
+        .where(Review.guest_id == guest_id)
         .order_by(Review.date.desc())
     )
     return [to_review_read(r) for r in reviews]
@@ -75,6 +88,12 @@ def create_review(db: Session, guest_id: str, data: ReviewCreate) -> Review:
     db.add(review)
     db.flush()
     _recompute_listing_rating(db, listing)
+    # Admins who switched on "New review alerts" (Settings > Notification
+    # Preferences) hear about it; the switch is applied in notify_admin.
+    notif_crud.notify_all_admins(
+        db, title="New review", message=f'A {review.rating}-star review was posted for "{listing.name}".',
+        notification_type="review.new", related_entity_type="review", related_entity_id=review.id,
+    )
     db.commit()
     db.refresh(review)
     return review

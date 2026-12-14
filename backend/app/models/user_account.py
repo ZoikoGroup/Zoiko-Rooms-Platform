@@ -19,6 +19,10 @@ class UserAccount(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # False for an account made through Google sign-in (its stored password is a random one nobody knows) until the person
+    # sets one with "Forgot password". Where a password is asked (confirming a sensitive action, changing the email, closing
+    # the account) such an account is told how to set one, instead of a bare "incorrect password".
+    has_password: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     phone: Mapped[str] = mapped_column(String(50), default="")
     party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id", ondelete="SET NULL"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -40,6 +44,10 @@ class UserAccount(Base):
     # their legal retention periods, not deleted.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closure_reason: Mapped[str] = mapped_column(String(500), default="")
+    # Self-service deletion (crud/user_settings.delete_account): personal data is
+    # erased and the account can never sign in again; records the law requires
+    # are kept without the person's contact details.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 

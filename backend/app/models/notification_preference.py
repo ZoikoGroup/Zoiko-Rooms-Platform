@@ -38,6 +38,10 @@ class NotificationPreference(Base):
     quiet_hours_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     quiet_hours_start_minute: Mapped[int] = mapped_column(Integer, default=1320)
     quiet_hours_end_minute: Mapped[int] = mapped_column(Integer, default=420)
+    # IANA zone (e.g. "Asia/Kolkata") the quiet-hours minutes are in. NULL = UTC,
+    # the original meaning. Quiet hours now only hold back phone push alerts
+    # (services/push.py); in-app notifications are always created.
+    time_zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc),

@@ -2,6 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/**
+ * Stop any speech, if this browser can speak at all. Android app WebViews (the Zoiko
+ * Rooms Android app) and some browsers have no window.speechSynthesis; calling cancel()
+ * there threw and took the whole page down ("This page couldn't load").
+ */
+function cancelSpeech() {
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
 export function useSpeechSynthesis() {
   const [isSupported, setIsSupported] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
@@ -12,7 +23,7 @@ export function useSpeechSynthesis() {
   }, []);
 
   const stop = useCallback(() => {
-    window.speechSynthesis.cancel();
+    cancelSpeech();
     utteranceRef.current = null;
     setSpeakingId(null);
   }, []);
@@ -74,7 +85,7 @@ export function useSpeechSynthesis() {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      window.speechSynthesis.cancel();
+      cancelSpeech();
     };
   }, []);
 

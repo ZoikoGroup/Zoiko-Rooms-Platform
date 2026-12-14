@@ -21,7 +21,8 @@ import {
 } from "@/lib/user-api";
 import { RegionSelect } from "@/components/user/RegionSelect";
 import { ImageGalleryUploader } from "@/components/admin/ImageGalleryUploader";
-import { AmenitiesPicker } from "@/components/ui/AmenitiesPicker";
+import { ListingFilterFields, hasFurnishingAnswer } from "@/components/user/ListingFilterFields";
+import { roomTypeChoices } from "@/lib/room-types";
 import { formatCurrency, resolveImageUrl } from "@/lib/utils";
 import { Field, inputClass, selectClass } from "@/components/user/ui";
 import { useUserSession } from "@/components/user/UserSessionContext";
@@ -91,6 +92,7 @@ interface ListingDetailsForm {
   pricePerNight: string;
   currency: string;
   minStayNights: string;
+  availableFrom: string;
   guests: string;
   bedrooms: string;
   bathrooms: string;
@@ -111,6 +113,7 @@ function emptyDetails(contact: { name: string; phone: string; email: string }): 
     pricePerNight: "",
     currency: "GBP",
     minStayNights: "30",
+    availableFrom: "",
     guests: "1",
     bedrooms: "1",
     bathrooms: "1",
@@ -158,6 +161,14 @@ export function ListARoomWizard({
     jurisdictionCode: "",
   });
   const [roomChoice, setRoomChoice] = useState<RoomChoice>({ mode: "new", size: "", hasEnsuite: false });
+  // The bathroom filter reads the room's own en-suite setting, so the listing step just shows it.
+  const selectedRoomBathroom: "Private" | "Shared" | null =
+    roomChoice.mode === "new"
+      ? roomChoice.hasEnsuite ? "Private" : "Shared"
+      : (() => {
+          const chosen = rooms.find((r) => r.id === roomChoice.roomId);
+          return chosen ? (chosen.hasEnsuite ? "Private" : "Shared") : null;
+        })();
   const [details, setDetails] = useState<ListingDetailsForm>(emptyDetails(contact));
 
   const [submitting, setSubmitting] = useState(false);
@@ -268,6 +279,11 @@ export function ListARoomWizard({
         setError("Zoiko is a long-stay marketplace — the minimum stay must be at least 30 nights.");
         return;
       }
+      // Renters filter by furnishing, so a listing that doesn't say is invisible to that filter.
+      if (!hasFurnishingAnswer(details.amenities)) {
+        setError("Choose Furnished, Part Furnished or Unfurnished so renters can find the room.");
+        return;
+      }
     }
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
   }
@@ -332,6 +348,7 @@ export function ListARoomWizard({
         amenities: details.amenities,
         images: details.images,
         minStayNights: Math.round(minStay),
+        availableFrom: details.availableFrom || null,
         roomId,
         contactName: details.contactName.trim(),
         contactPhone: details.contactPhone.trim(),
@@ -363,7 +380,7 @@ export function ListARoomWizard({
       <div className="space-y-5">
         <div className="flex items-center gap-2">
           {STEPS.map((label, i) => (
-            <div key={label} className="flex flex-1 items-center gap-2">
+            <div key={label} className={`flex items-center gap-2 ${i === step ? "flex-auto" : "min-w-0 flex-1"}`}>
               <span
                 className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                   i < step
@@ -375,7 +392,8 @@ export function ListARoomWizard({
               >
                 {i < step ? <Check className="h-3.5 w-3.5" /> : i + 1}
               </span>
-              <span className={`text-xs font-medium ${i === step ? "text-primary-900 dark:text-white" : "text-slate-400"}`}>
+              {/* On a phone only the current step is named, so all five steps fit on one line. */}
+              <span className={`shrink-0 whitespace-nowrap text-xs font-medium ${i === step ? "text-primary-900 dark:text-white" : "hidden text-slate-400 sm:inline"}`}>
                 {label}
               </span>
               {i < STEPS.length - 1 && <span className="h-px flex-1 bg-slate-100 dark:bg-slate-800" />}
@@ -563,11 +581,17 @@ export function ListARoomWizard({
                     />
                   </Field>
                   <Field label="Room type">
-                    <input
+                    <select
                       value={details.roomType}
                       onChange={(e) => setDetails((d) => ({ ...d, roomType: e.target.value }))}
-                      className={inputClass}
-                    />
+                      className={selectClass}
+                    >
+                      {roomTypeChoices(details.roomType).map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
                   <Field label="Price per night">
                     <input
@@ -596,6 +620,15 @@ export function ListARoomWizard({
                       inputMode="numeric"
                       value={details.minStayNights}
                       onChange={(e) => setDetails((d) => ({ ...d, minStayNights: e.target.value }))}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Available from (optional)" hint="The first day a renter can move in. Leave empty if it's free now.">
+                    <input
+                      type="date"
+                      min={new Date().toISOString().slice(0, 10)}
+                      value={details.availableFrom}
+                      onChange={(e) => setDetails((d) => ({ ...d, availableFrom: e.target.value }))}
                       className={inputClass}
                     />
                   </Field>
@@ -700,12 +733,11 @@ export function ListARoomWizard({
                   />
                 </Field>
 
-                <Field label="Amenities" hint="Pick what's available, or add your own.">
-                  <AmenitiesPicker
-                    value={details.amenities}
-                    onChange={(amenities) => setDetails((d) => ({ ...d, amenities }))}
-                  />
-                </Field>
+                <ListingFilterFields
+                  amenities={details.amenities}
+                  onChange={(amenities) => setDetails((d) => ({ ...d, amenities }))}
+                  bathroom={selectedRoomBathroom}
+                />
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <Field label="Contact name">

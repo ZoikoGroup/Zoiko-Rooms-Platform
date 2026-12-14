@@ -10,6 +10,11 @@ import { claimTabIdentity, watchForForeignSessionChange } from "@/lib/session-gu
 import { UserSessionProvider } from "@/components/user/UserSessionContext";
 import { applyUserPreferences } from "@/lib/display-preferences";
 import { getUserPreferences } from "@/lib/user-api";
+import { APP_VIEW_MAX_WIDTH, hasSeenWelcome, isAndroidAppUserAgent } from "@/lib/app-view";
+
+function isAppViewNow() {
+  return isAndroidAppUserAgent(navigator.userAgent) || window.matchMedia(`(max-width: ${APP_VIEW_MAX_WIDTH}px)`).matches;
+}
 
 /**
  * Client-side gate for the /account area. Mirrors AdminGuard, but resolves the
@@ -50,6 +55,11 @@ export function UserGuard({ children }: { children: React.ReactNode }) {
       } else {
         // Come back here after signing in (e.g. a provider's claim link).
         const here = `${window.location.pathname}${window.location.search}`;
+        // First run in the app (or on a phone): the client's Welcome / onboarding screens.
+        if (here === "/account" && isAppViewNow() && !hasSeenWelcome()) {
+          router.replace("/account/welcome");
+          return;
+        }
         router.replace(here === "/account" ? "/account/login" : `/account/login?next=${encodeURIComponent(here)}`);
       }
     });

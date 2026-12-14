@@ -19,11 +19,17 @@ export const selectClass =
 export function Field({
   label,
   hint,
+  error,
+  note,
   className,
   children,
 }: {
   label: string;
   hint?: string;
+  /** What is wrong with the value, shown in red under the field as soon as it is known. */
+  error?: string | null;
+  /** A neutral note under the field (for example "extra digits were removed"). */
+  note?: string | null;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -34,6 +40,11 @@ export function Field({
       </span>
       {children}
       {hint && <span className="mt-1 block text-xs text-slate-400">{hint}</span>}
+      {error ? (
+        <span role="alert" className="mt-1 block text-xs font-medium text-rose-600 dark:text-rose-400">{error}</span>
+      ) : note ? (
+        <span role="status" className="mt-1 block text-xs font-medium text-amber-600 dark:text-amber-400">{note}</span>
+      ) : null}
     </label>
   );
 }
@@ -91,7 +102,7 @@ export function Toast({ toast }: { toast: { message: string; tone: ToastTone } |
       role="status"
       aria-live="polite"
       aria-atomic="true"
-      className="animate-fade-up fixed bottom-24 right-6 z-[9999] flex max-w-sm items-start gap-2 rounded-xl bg-primary-900 px-4 py-3 text-sm font-medium text-white shadow-2xl"
+      className="animate-fade-up fixed bottom-24 right-6 z-[10050] flex max-w-sm items-start gap-2 rounded-xl bg-primary-900 px-4 py-3 text-sm font-medium text-white shadow-2xl"
     >
       {toast.tone === "success" ? (
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />

@@ -15,6 +15,7 @@ import re
 from datetime import datetime, timezone as _tz
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from pydantic import BaseModel as _BaseModel, ConfigDict as _ConfigDict, Field as _Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -36,6 +37,7 @@ from app.schemas.external_search import (
 )
 from app.services.audit_ext import log_external_search_event
 from app.services.external_outreach import outreach_service
+from app.services.external_search_crypto import decrypt_contact
 from app.services.feed_formats import FEED_FORMATS, FeedFormatError, parse_feed
 from app.services.feed_sync import MAX_FEED_BYTES
 from app.services.external_broker import validate_fetch_url
@@ -219,6 +221,41 @@ def my_external_opportunities(
     return out
 
 
+@admin_router.get("/opportunities/{opportunity_id}/trust", dependencies=[Depends(require_super_admin)])
+def opportunity_trust_state(opportunity_id: int, db: Session = Depends(get_db)) -> dict:
+    """ZR-EXT-DQ-001 SS10.3, read-only: every trust dimension of one candidate, explicit about what is
+    missing or unknown. Never returns a provider contact, an exact address or owner data."""
+    from app.services.external_trust_state import describe
+
+    opp = db.get(ExternalOpportunity, opportunity_id)
+    if opp is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Opportunity not found")
+    from app.services import external_location_verification as locv
+
+    loc_state, loc_reasons = locv.location_state(db, opp)
+    out = describe(opp, registry.get(opp.source_id), location_state=loc_state)
+    out["location"] = locv.describe_location(db, opp)  # state, reasons, public precision; never the private point
+    out["crossListingConflicts"] = len(locv.cross_listing_conflicts(db, opp))
+    from app.services.external_location_quality import assess_location
+
+    # The exact address stays server-side: only the quality verdict leaves.
+    exact = decrypt_contact(opp.exact_address_encrypted) if opp.exact_address_encrypted else None
+    loc = assess_location(exact)
+    out["locationEvidence"] = loc.state
+    out["exactLocationClaimAllowed"] = loc_state == "CORROBORATED"  # a geocode alone is never proof (SS7.1)
+    out["reasonCodes"] = [*dict.fromkeys([*out["reasonCodes"], *loc.reasons, *loc_reasons])]
+    return out
+
+
+@admin_router.get("/operations-queue", dependencies=[Depends(require_super_admin)])
+def operations_queue(days: int = 30, db: Session = Depends(get_db)) -> dict:
+    """ZR-EXT-OC-002 SS12: why contact and introductions are blocked, and whether any integrity measure is off target.
+    Read-only: there is no approve, override or "force allow" here, by design."""
+    from app.services.oc_metrics import metrics
+
+    return metrics(db, days=max(1, min(days, 365)))
+
+
 @admin_router.get("/metrics", dependencies=[Depends(require_super_admin)])
 def external_search_metrics(
     request: Request,
@@ -271,9 +308,124 @@ def external_outreach_queue(
                 "requested_at": po.requested_at.isoformat() if po.requested_at else None,
                 "requested_by_user_id": po.requested_by_user_id,
                 "requested_by_email": usr.email if usr else None,
+                **_room_summary(opp),
             }
         )
     return out
+
+
+def _room_summary(opp: ExternalOpportunity) -> dict:
+    """What the operator needs to recognise the room. No contact or address."""
+    return {
+        "source_id": opp.source_id,
+        "room_type": opp.room_type,
+        "inventory_scope": opp.inventory_scope,
+        "advertised_price_minor": opp.advertised_price_minor,
+        "advertised_price_currency": opp.advertised_price_currency,
+        "price_period": opp.price_period,
+        "provider_name": opp.provider_name,
+        "contact_available": bool(decrypt_contact(opp.provider_contact_encrypted).strip()),
+    }
+
+
+def _outreach_or_404(db: Session, outreach_id: int) -> ProviderOutreach:
+    po = db.get(ProviderOutreach, outreach_id)
+    if po is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Outreach request not found")
+    return po
+
+
+@admin_router.get("/outreach/{outreach_id}")
+def external_outreach_detail(
+    outreach_id: int, request: Request,
+    admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db),
+) -> dict:
+    """Everything stored about one request, including the provider's contact, so the operator can
+    send the invitation. Reading the contact is audited (who, which request)."""
+    po = _outreach_or_404(db, outreach_id)
+    opp = po.opportunity
+    log_external_search_event(
+        db, action="outreach.admin_viewed_contact", resource_type="provider_outreach",
+        resource_id=str(po.id), correlation_id=get_correlation_id(request), reason=f"admin:{admin.id}",
+    )
+    db.commit()
+    return {
+        "outreach_id": po.id,
+        "opportunity_id": opp.id,
+        "external_opportunity_id": opp.external_opportunity_id,
+        "outreach_status": po.outreach_status,
+        "provider_response": po.provider_response,
+        "channel": po.channel,
+        "requested_at": po.requested_at.isoformat() if po.requested_at else None,
+        "outreach_sent_at": po.outreach_sent_at.isoformat() if po.outreach_sent_at else None,
+        "approx_location": opp.approx_location,
+        "exact_address": decrypt_contact(opp.exact_address_encrypted) or None,
+        "source_url": decrypt_contact(opp.source_url_encrypted) or None,
+        "provider_contact": decrypt_contact(opp.provider_contact_encrypted) or None,
+        "internal_listing_id": opp.internal_listing_id,
+        "verification_status": opp.verification_status,
+        **_room_summary(opp),
+    }
+
+
+class _SendInvitationIn(_BaseModel):
+    model_config = _ConfigDict(extra="forbid")
+    # Only for a request whose source gave no contact: the operator supplies one.
+    contact_email: str | None = _Field(default=None, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@admin_router.post("/outreach/{outreach_id}/send")
+def external_outreach_send(
+    outreach_id: int, payload: _SendInvitationIn, request: Request,
+    admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db),
+) -> dict:
+    """Send the provider invitation now (instead of waiting for the hourly job). Runs the same
+    rights, market and suppression checks as the job; only a PENDING request can be sent."""
+    from app.services.external_outreach import OUTREACH_FLAG
+    from app.services.external_search_crypto import encrypt_optional
+    from app.services.feature_flags import is_enabled
+    from app.services.provider_journey import email_dispatch
+
+    po = _outreach_or_404(db, outreach_id)
+    if po.outreach_status != "PENDING":
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Already {po.outreach_status}; nothing to send")
+    if not is_enabled(db, OUTREACH_FLAG):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Provider outreach is not switched on")
+    opp = po.opportunity
+    if not decrypt_contact(opp.provider_contact_encrypted).strip():
+        if not payload.contact_email:
+            raise HTTPException(status.HTTP_409_CONFLICT, "No contact on file for this provider; enter an email")
+        opp.provider_contact_encrypted = encrypt_optional(payload.contact_email)
+        log_external_search_event(
+            db, action="outreach.admin_added_contact", resource_type="provider_outreach",
+            resource_id=str(po.id), correlation_id=get_correlation_id(request), reason=f"admin:{admin.id}",
+        )
+    from app.services import contact_policy
+    from app.services.outreach_templates import TEMPLATE_VERSION as _TEMPLATE_VERSION
+
+    decision = contact_policy.decide_contact(db, opp, template_version=_TEMPLATE_VERSION, channel=po.channel)
+    if not decision.allowed:
+        po.outreach_status = "SUPPRESSED"
+        log_external_search_event(
+            db, action="outreach.blocked.contact_policy", resource_type="provider_outreach", resource_id=str(po.id),
+            correlation_id=get_correlation_id(request), reason=f"admin:{admin.id};{decision.decision}:{';'.join(decision.reasons)}"[:400],
+        )
+        db.commit()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"decision": decision.decision, "reasons": decision.reasons})
+    try:
+        outreach_service.send_outreach(db, po, dispatch=email_dispatch)
+    except Exception:
+        po.outreach_status = "FAILED"
+        log_external_search_event(
+            db, action="outreach.failed", resource_type="provider_outreach",
+            resource_id=str(po.id), correlation_id=get_correlation_id(request), reason=f"admin:{admin.id}",
+        )
+    log_external_search_event(
+        db, action="outreach.admin_send", resource_type="provider_outreach", resource_id=str(po.id),
+        correlation_id=get_correlation_id(request), reason=f"admin:{admin.id};result={po.outreach_status}",
+    )
+    db.commit()
+    return {"outreach_id": po.id, "outreach_status": po.outreach_status}
 
 
 @admin_router.get("/registry", dependencies=[Depends(require_super_admin)])
@@ -400,7 +552,6 @@ def upsert_source_rights(
 
 from typing import Literal as _Literal  # noqa: E402
 
-from pydantic import BaseModel as _BaseModel, ConfigDict as _ConfigDict, Field as _Field  # noqa: E402
 
 from app.models.external_search import ExternalMarketLegalPack  # noqa: E402
 from app.services import provider_journey as _journey  # noqa: E402
@@ -478,11 +629,21 @@ def report_opportunity(
     row = ExternalOpportunityReport(opportunity_id=opp.id, reporter_user_id=user.id,
                                     reason=payload.reason, note=payload.note.strip())
     db.add(row)
+    suppressed = False
+    if payload.reason in ("STALE", "INACCURATE", "SUSPICIOUS") and opp.status in ("EXTERNAL_DISCOVERED", "OUTREACH_PENDING"):
+        # ZR-EXT-DQ-001 SS10.2: a stale / mislocated / fraud report withdraws the card at once (precaution);
+        # no pending introduction can be redeemed while it stands.
+        from app.services.source_events import purge_listing_copies, revoke_pending_introductions
+
+        opp.status = "BLOCKED"
+        revoke_pending_introductions(db, opp, datetime.now(_tz.utc))
+        purge_listing_copies(db, opp)
+        suppressed = True
     db.flush()
     log_external_search_event(
         db, action="external_opportunity.reported", resource_type="external_opportunity",
         resource_id=str(opp.id), correlation_id=get_correlation_id(request),
-        reason=f"user:{user.id};reason={payload.reason}",
+        reason=f"user:{user.id};reason={payload.reason};precautionary_suppression={suppressed}",
     )
     db.commit()
     return {"reported": True}
@@ -496,7 +657,7 @@ def claim_room(
     """Claim & List: a provider who accepted signs in and claims the room; a
     DRAFT listing they own is created for the standard checks and Listing Fee."""
     try:
-        po = db.get(ProviderOutreach, _journey.read_provider_token(payload.token))
+        po = db.get(ProviderOutreach, _journey.resolve_provider_token(db, payload.token))
     except PermissionError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
     if po is None:

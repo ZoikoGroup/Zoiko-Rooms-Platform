@@ -65,6 +65,11 @@ export function resolveNotificationHref(
     if (notificationType.startsWith("identity_verification.")) return "/trust-safety";
     if (notificationType.startsWith("sublet_request.")) return "/occupancy";
     if (notificationType.startsWith("dispute.")) return "/finance";
+    // The oversight copies of what hosts and renters are told (crud/notification.py).
+    if (/^(occupancy|termination_case|booking_change_request|sublet|sublet_message|host_entry_visit)\./.test(notificationType)) return "/occupancy";
+    if (/^(rental_payment|rental_payment_return|payment_instruction|payment|payout|refund|refund_entitlement|deposit|deposit_claim|host_refund|listing_fee)\./.test(notificationType)) return "/payments";
+    if (/^(dispute_case|dispute_claim|dispute_settlement|habitability_incident)\./.test(notificationType)) return "/disputes";
+    if (notificationType.startsWith("screening_check.")) return "/trust-safety";
     return null;
   }
 
@@ -97,9 +102,21 @@ export function resolveNotificationHref(
   ) {
     return "/account/host/listings";
   }
+  // The renter's move-out steps -- the host confirms from Rental Records.
+  if (
+    notificationType === "occupancy.move_out_notice_for_host" ||
+    notificationType === "occupancy.move_out_ready_for_host"
+  ) {
+    return "/account/host/rental-records";
+  }
   // Sublet notifications that only ever go to the host (backend/app/crud/sublet.py
   // sends them to the listing's party) -- the host decides sublet requests, so
   // they open the host review page, never the renter's own /account/sublets.
+  // A message from the person added to / taking over the room opens that sublet's details, with its chat.
+  if (notificationType === "sublet_message.host_received") {
+    const subletId = (relatedEntityId ?? "").split(":")[0];
+    return subletId ? `/account/host/sublet-requests?open=${encodeURIComponent(subletId)}` : "/account/host/sublet-requests";
+  }
   if (
     notificationType === "sublet_request.submitted" ||
     notificationType === "sublet_request.tenant_response_submitted" ||
@@ -110,6 +127,12 @@ export function resolveNotificationHref(
   }
   if (notificationType.startsWith("application.")) return "/account/applications";
   if (notificationType === "rental_message.received") return "/account/applications";
+  // Once the tenancy has started the application is in History; the thread lives on My Rentals.
+  if (notificationType === "rental_message.received_tenancy") return "/account/rentals";
+  // A subtenant never applied -- their host and sublet threads live on My Rentals.
+  if (notificationType === "rental_message.received_subtenant") return "/account/rentals";
+  if (notificationType === "sublet_message.received_subtenant") return "/account/rentals";
+  if (notificationType === "sublet_message.received") return "/account/sublets";
   if (notificationType.startsWith("support_ticket.")) return "/account/support";
   if (notificationType.startsWith("offer.")) return "/account/applications";
   if (notificationType.startsWith("agreement.")) return "/account/applications";

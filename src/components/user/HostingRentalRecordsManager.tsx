@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -54,6 +55,7 @@ import type {
   HostRentalStatus,
   RentalTransactionRecord,
 } from "@/lib/types";
+import { PageTitle } from "@/components/app/ui";
 
 const STATUS_CONFIG: Record<HostRentalStatus, { label: string; cls: string }> = {
   pending: { label: "Agreement pending", cls: "bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/30 dark:text-violet-300 dark:border-violet-900" },
@@ -174,6 +176,9 @@ export function HostingRentalRecordsManager() {
   const [txRecord, setTxRecord] = useState<RentalTransactionRecord | null>(null);
   const [txLoading, setTxLoading] = useState(false);
   const [txError, setTxError] = useState("");
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
 
   const [modal, setModal] = useState<ModalState>(null);
   const [busy, setBusy] = useState(false);
@@ -217,6 +222,21 @@ export function HostingRentalRecordsManager() {
   }, [load]);
 
   const selected = records.find((r) => r.ref === selectedRef) ?? null;
+
+  // Lock body scroll and close on Escape when detail drawer is open
+  useEffect(() => {
+    if (!selected) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedRef(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [selected]);
 
   // Detail for the drawer: the occupancy's transaction record.
   useEffect(() => {
@@ -349,6 +369,10 @@ export function HostingRentalRecordsManager() {
     }
   }
 
+  /** A renter's early-end notice the host hasn't yet confirmed receiving. */
+  const renterNoticeNeedsAck = (n: NonNullable<HostRentalRecord["notice"]>) =>
+    n.kind === "TERMINATION_CASE" && n.initiatedBy === "RENTER" && !n.acknowledgedAt && n.terminationCaseId != null;
+
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true);
     try {
@@ -426,10 +450,12 @@ export function HostingRentalRecordsManager() {
 
       <section className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600 dark:text-primary-400">Host workspace</span>
-          <h1 className="mt-1 font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white">
-            Rental Records
-          </h1>
+          <PageTitle
+            eyebrow="Host workspace"
+            eyebrowClassName="text-[11px] font-bold uppercase tracking-wider text-primary-600 dark:text-primary-400"
+            title="Rental Records"
+            className="mt-1 font-heading text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl dark:text-white"
+          />
           <p className="mt-1 max-w-2xl text-sm text-neutral-600 dark:text-neutral-300">
             Every rental on your properties, from signed agreement to move-out — agreements, notices, payments and history.
           </p>
@@ -673,11 +699,16 @@ export function HostingRentalRecordsManager() {
         </>
       )}
 
-      {/* ===== Detail drawer ===== */}
-      {selected && (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setSelectedRef(null)}>
+      {/* ===== Detail drawer (Portaled to document.body to avoid parent CSS transform clipping and position-fixed displacement) ===== */}
+      {mounted && selected && createPortal(
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-200"
+          onClick={() => setSelectedRef(null)}
+          role="dialog"
+          aria-modal="true"
+        >
           <aside
-            className="flex h-full w-full max-w-xl flex-col overflow-hidden bg-white shadow-xl dark:bg-neutral-900"
+            className="flex h-full w-full max-w-xl flex-col overflow-hidden bg-white shadow-2xl dark:bg-neutral-900 border-l border-neutral-200 dark:border-neutral-800 animate-in slide-in-from-right duration-200"
             onClick={(e) => e.stopPropagation()}
           >
             <header className="flex items-start justify-between gap-3 border-b border-neutral-100 p-5 dark:border-neutral-800">
@@ -774,6 +805,19 @@ export function HostingRentalRecordsManager() {
                       {formatDate(selected.notice.givenAt)}
                       {selected.notice.effectiveDate && <> · ends {formatDate(selected.notice.effectiveDate)}</>} ·{" "}
                       {selected.notice.status.replace(/_/g, " ").toLowerCase()}
+                      {renterNoticeNeedsAck(selected.notice) && (
+                        <p className="mt-1">Confirm you&apos;ve received it so your renter knows. Once they&apos;ve moved out you&apos;ll be asked to confirm the room is handed back.</p>
+                      )}
+                      {renterNoticeNeedsAck(selected.notice) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => run(() => hostTermination.acknowledge(selected.notice!.terminationCaseId!), "Thanks — your renter has been told you received it.")}
+                          className="mt-2 rounded-lg bg-primary-900 px-3 py-1.5 font-bold text-white disabled:opacity-50"
+                        >
+                          I received this notice
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -970,8 +1014,26 @@ export function HostingRentalRecordsManager() {
 
               {drawerTab === "requests" && (
                 <div className="space-y-3 text-xs">
+                  {selected.notice && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                      <strong>{selected.notice.initiatedBy === "RENTER" ? "Renter" : "You"} gave notice to end the tenancy</strong> on{" "}
+                      {formatDate(selected.notice.givenAt)}
+                      {selected.notice.effectiveDate && <> · ends {formatDate(selected.notice.effectiveDate)}</>} ·{" "}
+                      {selected.notice.status.replace(/_/g, " ").toLowerCase()}
+                      {renterNoticeNeedsAck(selected.notice) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => run(() => hostTermination.acknowledge(selected.notice!.terminationCaseId!), "Thanks — your renter has been told you received it.")}
+                          className="mt-2 block rounded-lg bg-primary-900 px-3 py-1.5 font-bold text-white disabled:opacity-50"
+                        >
+                          I received this notice
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {changeRequests.filter((b) => b.agreementId === selected.agreementId).length === 0 ? (
-                    <p className="text-neutral-500">The renter hasn&apos;t asked for any changes.</p>
+                    !selected.notice && <p className="text-neutral-500">The renter hasn&apos;t asked for any changes.</p>
                   ) : (
                     changeRequests
                       .filter((b) => b.agreementId === selected.agreementId)
@@ -1015,7 +1077,8 @@ export function HostingRentalRecordsManager() {
               )}
             </div>
           </aside>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ===== Sign agreement ===== */}

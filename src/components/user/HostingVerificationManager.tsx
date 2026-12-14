@@ -1,24 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   AlertTriangle,
   Building2,
   Check,
-  ChevronRight,
   Clock,
-  ExternalLink,
-  History,
   Info,
   KeyRound,
   Lock,
   Minus,
-  RefreshCw,
   Search,
-  ShieldAlert,
   ShieldCheck,
-  Sparkles,
   User,
   Users,
   Wallet,
@@ -42,6 +37,7 @@ import {
 import { listHostedProperties } from "@/lib/user-api";
 import { Property } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
+import { PageTitle } from "@/components/app/ui";
 
 type TabKey = "OVERVIEW" | "IDENTITY" | "PROPERTIES" | "AUTHORITY" | "ACTIVITY";
 
@@ -127,6 +123,8 @@ export function HostingVerificationManager() {
 
   // Slide-out Drawer state
   const [drawerTarget, setDrawerTarget] = useState<DrawerTarget>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   // Active Wizard Modal states
   const [authorityModalTarget, setAuthorityModalTarget] = useState<{
@@ -141,15 +139,21 @@ export function HostingVerificationManager() {
 
   const [identityModalOpen, setIdentityModalOpen] = useState(false);
 
-  // Close drawer on Escape key
+  // Lock body scroll and close drawer on Escape key
   useEffect(() => {
+    if (!drawerTarget) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && drawerTarget) {
+      if (e.key === "Escape") {
         setDrawerTarget(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [drawerTarget]);
 
   // Fetch live backend records from PostgreSQL via FastAPI
@@ -345,12 +349,12 @@ export function HostingVerificationManager() {
       {/* 1. Page Header matching Figma Frame */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
         <div className="space-y-1.5 max-w-3xl">
-          <p className="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading">
-            Host workspace
-          </p>
-          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0C2B4E] dark:text-white leading-tight font-heading">
-            Verification
-          </h1>
+          <PageTitle
+            eyebrow="Host workspace"
+            eyebrowClassName="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading"
+            title="Verification"
+            className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0C2B4E] dark:text-white leading-tight font-heading"
+          />
           <p className="text-xs sm:text-sm md:text-base text-slate-500 dark:text-slate-400 font-normal leading-relaxed">
             Manage identity, property and authority verification required to list, manage and receive payments for your properties.
           </p>
@@ -1163,9 +1167,9 @@ export function HostingVerificationManager() {
       </div>
 
       {/* ========================================================================= */}
-      {/* 7. SLIDE-OUT DRAWER (SIDEBAR) WHEN DATA IS THERE                         */}
+      {/* 7. SLIDE-OUT DRAWER (SIDEBAR) (Portaled to document.body)                  */}
       {/* ========================================================================= */}
-      {drawerTarget && (
+      {mounted && drawerTarget && createPortal(
         <div className="fixed inset-0 z-50 flex justify-end">
           {/* Scrim / Backdrop */}
           <div
@@ -1547,7 +1551,8 @@ export function HostingVerificationManager() {
               )}
             </div>
           </aside>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL 1: Authority Verification Wizard */}

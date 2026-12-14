@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
@@ -225,6 +226,13 @@ def list_listings_for(db: Session, admin: AdminUser) -> list[Listing]:
     return list(db.scalars(select(Listing).options(joinedload(Listing.room)).order_by(Listing.name)))
 
 
+def _like_contains(value: str) -> str:
+    """A LIKE pattern matching `value` anywhere, with the visitor's own % and _ taken literally
+    (otherwise searching "50%" or "a_b" would match far more than typed)."""
+    escaped = value.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def list_public_listings(
     db: Session,
     *,
@@ -259,9 +267,9 @@ def list_public_listings(
         | Listing.room_id.in_(select(Room.id).where(Room.status == "active"))
     )
     if city:
-        conditions.append(Listing.city.ilike(f"%{city.strip()}%"))
+        conditions.append(Listing.city.ilike(_like_contains(city), escape="\\"))
     if room_type:
-        conditions.append(Listing.room_type.ilike(f"%{room_type.strip()}%"))
+        conditions.append(Listing.room_type.ilike(_like_contains(room_type), escape="\\"))
     if min_price is not None:
         conditions.append(Listing.price_per_night >= min_price)
     if max_price is not None:
@@ -280,7 +288,9 @@ def list_public_listings(
             select(Listing)
             .options(joinedload(Listing.owner))
             .where(*conditions)
-            .order_by(Listing.name)
+            # id as a tie-break: two listings with the same name must keep one fixed order, or a
+            # room can be repeated or skipped between one page and the next.
+            .order_by(Listing.name, Listing.id)
             .limit(limit)
             .offset(offset)
         )
@@ -350,8 +360,18 @@ def to_public_listing_read(listing: Listing) -> PublicListingRead:
         featured=field("featured"),
         room_id=field("room_id"),
         min_stay_nights=field("min_stay_nights"),
+        # A live fact the host can change at once, so it is read from the listing itself, not the snapshot.
+        available_from=listing.available_from,
         owner_name=listing.contact_name or (listing.owner.full_name if listing.owner else "Host"),
+        has_ensuite=listing.has_ensuite,
     )
+
+
+def normalize_room_type(raw: str) -> str:
+    """Store a room type the way it is shown and filtered on: "private_room" / " private  room " ->
+    "Private room". The Find a Room Room Type filter compares these strings, so one spelling matters."""
+    text = re.sub(r"\s+", " ", (raw or "").replace("_", " ")).strip()
+    return text[:1].upper() + text[1:]
 
 
 def _unique_slug(db: Session, name: str) -> str:
@@ -379,6 +399,7 @@ def create_listing(db: Session, data: ListingCreate, owner: AdminUser) -> Listin
     _validate_image_count(data.images)
 
     payload = data.model_dump()
+    payload["room_type"] = normalize_room_type(data.room_type) or "Private room"
     payload.update(_canonical_location(db, data.room_id))
     listing = Listing(
         id=new_id("L"),
@@ -410,6 +431,7 @@ def create_listing_for_party(db: Session, data: ListingCreate, party_id: int) ->
 
     assert_party_owns_room(db, data.room_id, party_id)
     payload = data.model_dump()
+    payload["room_type"] = normalize_room_type(data.room_type) or "Private room"
     payload.update(_canonical_location(db, data.room_id))
     listing = Listing(
         id=new_id("L"), slug=_unique_slug(db, data.name), rating=4.5, review_count=0,
@@ -453,6 +475,8 @@ def update_listing(db: Session, listing: Listing, data: ListingUpdate) -> Listin
         _validate_image_count(data.images)
 
     updates = data.model_dump(exclude_unset=True)
+    if updates.get("room_type") is not None:
+        updates["room_type"] = normalize_room_type(updates["room_type"]) or "Private room"
     # Agreement details are replaced as a whole (every field defaulted), never
     # merged from a partial dump; an explicit null leaves them unchanged.
     if "agreement_details" in updates:
@@ -584,6 +608,17 @@ def resume_listing(db: Session, listing: Listing) -> Listing:
     db.commit()
     db.refresh(listing)
     return listing
+
+
+def _tell_interested_customers_live(db: Session, listing: Listing) -> None:
+    """A listing that was started from a provider invitation: tell the customers who were interested in that room that it
+    is live. Best effort and never raises, so publishing never depends on a notice."""
+    try:
+        from app.services.external_interest_watch import on_listing_live
+
+        on_listing_live(db, listing)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def withdraw_listing(db: Session, listing: Listing) -> Listing:
@@ -895,6 +930,7 @@ def _auto_approve_and_publish_low_risk_market(db: Session, listing: Listing) -> 
         listing.published_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(listing)
+    _tell_interested_customers_live(db, listing)
 
     log_audit_event(
         db, None, "listing.approve", "listing", listing.id, reason="all_verifications_passed",
@@ -1087,6 +1123,7 @@ def publish_listing(db: Session, listing: Listing, admin: AdminUser) -> Listing:
         listing.published_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(listing)
+    _tell_interested_customers_live(db, listing)
 
     user = get_user_by_party_id(db, listing.party_id)
     if user:

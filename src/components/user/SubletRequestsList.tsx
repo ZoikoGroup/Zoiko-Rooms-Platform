@@ -20,7 +20,8 @@ import {
 } from "@/lib/user-api";
 import { SubletPaymentsPanel } from "@/components/user/SubletPaymentsPanel";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
-import { formatDate } from "@/lib/utils";
+import { currencySymbol, formatCurrency, formatDate } from "@/lib/utils";
+import { SubletChatThread } from "@/components/user/RentalMessagesTab";
 
 function safeFormatDate(date?: string | null): string {
   if (!date) return "—";
@@ -158,7 +159,7 @@ export function SubletRequestsList() {
 
   // Drawer
   const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null);
-  const [drawerTab, setDrawerTab] = useState<"overview" | "info" | "subtenant" | "approval" | "documents" | "timeline">("overview");
+  const [drawerTab, setDrawerTab] = useState<"overview" | "info" | "subtenant" | "approval" | "documents" | "timeline" | "messages">("overview");
   const [drawerDocs, setDrawerDocs] = useState<SubletDocument[]>([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
@@ -189,7 +190,6 @@ export function SubletRequestsList() {
   const [wizardSubtenantPartyId, setWizardSubtenantPartyId] = useState<number | null>(null);
   const [wizardRent, setWizardRent] = useState("");
   const [wizardPayee, setWizardPayee] = useState("Tenant / Sublessor (you)");
-  const [wizardDeposit, setWizardDeposit] = useState("");
   const [wizardOccupants, setWizardOccupants] = useState("1");
   const [wizardError, setWizardError] = useState("");
   const [wizardSubmitting, setWizardSubmitting] = useState(false);
@@ -259,6 +259,10 @@ export function SubletRequestsList() {
     occupancies.forEach((occ) => map.set(occ.id, occ));
     return map;
   }, [occupancies]);
+
+  // The money of the tenancy being sublet: England is pounds, India rupees. Never a fixed currency (ZR-106).
+  const wizardOccupancy = occupancyMap.get(wizardRentalId ?? -1) ?? null;
+  const wizardCurrency = wizardOccupancy?.currency || null;
 
   // Selected request record
   const activeRequest = useMemo(
@@ -405,7 +409,7 @@ export function SubletRequestsList() {
   ]);
 
   // Open drawer helper
-  function openDrawer(request: SubletRequest, tab: "overview" | "info" | "subtenant" | "approval" | "documents" | "timeline" = "overview") {
+  function openDrawer(request: SubletRequest, tab: "overview" | "info" | "subtenant" | "approval" | "documents" | "timeline" | "messages" = "overview") {
     setSelectedRequestId(request.id);
     setDrawerTab(tab);
     setInfoError("");
@@ -518,7 +522,6 @@ export function SubletRequestsList() {
     setWizardSubtenantPartyId(null);
     setWizardRent("");
     setWizardPayee("Tenant / Sublessor (you)");
-    setWizardDeposit("");
     setWizardOccupants("1");
     setWizardError("");
     setLookupMessage("");
@@ -816,10 +819,12 @@ export function SubletRequestsList() {
         @media (max-width: 767px) {
           .filter-toggle {
             display: inline-flex !important;
+            flex-shrink: 0;
           }
         }
         .search-box {
           flex-grow: 1;
+          min-width: 0;
           display: flex;
           align-items: center;
           gap: 8px;
@@ -1706,7 +1711,7 @@ export function SubletRequestsList() {
           left: 50%;
           bottom: 24px;
           transform: translateX(-50%);
-          z-index: 10000;
+          z-index: 10050;
           background: #0b1b3f;
           color: #ffffff;
           padding: 12px 20px;
@@ -1715,6 +1720,7 @@ export function SubletRequestsList() {
           font-weight: 600;
           box-shadow: 0 12px 30px rgba(8, 22, 56, 0.3);
           animation: pop 0.2s ease-out;
+          pointer-events: none;
         }
         @keyframes pop {
           from {
@@ -1726,6 +1732,264 @@ export function SubletRequestsList() {
             opacity: 1;
           }
         }
+
+        /* ---------------- DARK MODE OVERRIDES ---------------- */
+        [data-theme="dark"] .scard {
+          background: #0f172a !important;
+          border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .scard:hover {
+          border-color: #334155 !important;
+        }
+        [data-theme="dark"] .scard[aria-pressed="true"] {
+          border-color: #38bdf8 !important;
+          background: #0c1a30 !important;
+        }
+        [data-theme="dark"] .scard--action[aria-pressed="true"] {
+          border-color: #f43f5e !important;
+          background: #271216 !important;
+        }
+        [data-theme="dark"] .snum {
+          background: #1e293b !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .sico {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .stitle {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .shint {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .astrip {
+          background: #1f1315 !important;
+          border-color: #4c1d24 !important;
+        }
+        [data-theme="dark"] .atext {
+          color: #fca5a5 !important;
+        }
+        [data-theme="dark"] .filters-wrap {
+          background: #0f172a !important;
+          border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .search-box {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+        }
+        [data-theme="dark"] .search-box input {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .field label {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .field input,
+        [data-theme="dark"] .field select {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .fpanel.open {
+          background: #0f172a !important;
+          box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.5) !important;
+        }
+        [data-theme="dark"] .workspace {
+          background: #0f172a !important;
+          border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .ws-bar {
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .tabs {
+          background: #1e293b !important;
+        }
+        [data-theme="dark"] .tab {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .tab[aria-selected="true"] {
+          background: #0f172a !important;
+          color: #f8fafc !important;
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4) !important;
+        }
+        [data-theme="dark"] .acols {
+          background: #131d31 !important;
+          color: #cbd5e1 !important;
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .acols div {
+          color: #cbd5e1 !important;
+        }
+        [data-theme="dark"] .arow {
+          border-bottom-color: #1e293b !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .arow:hover {
+          background: rgba(30, 41, 59, 0.35) !important;
+        }
+        [data-theme="dark"] .arow--action {
+          background: #1f1315 !important;
+        }
+        [data-theme="dark"] .aname {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .muted {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .thumbsm {
+          background: #1e293b !important;
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .vflag {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .btn-outline {
+          background: #0f172a !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .btn-outline:hover {
+          border-color: #60a5fa !important;
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .btn-soft {
+          background: #1e293b !important;
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .btn-soft:hover {
+          background: #334155 !important;
+        }
+        [data-theme="dark"] .btn-ghost {
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .btn-ghost:hover {
+          background: #1e293b !important;
+        }
+        [data-theme="dark"] .icon-btn.bordered {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .icon-btn:hover {
+          background: #334155 !important;
+        }
+        [data-theme="dark"] .empty-demo {
+          background: #0f172a !important;
+          border-color: #334155 !important;
+        }
+        [data-theme="dark"] .empty-ill {
+          background: #1e293b !important;
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .ref-tag {
+          background: #1e293b !important;
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .drawer {
+          background: #0f172a !important;
+          color: #f8fafc !important;
+          border-left: 1px solid #1e293b !important;
+        }
+        [data-theme="dark"] .dwho h2 {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .dtabs {
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .dtab {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .dtab:hover {
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .dtab[aria-selected="true"] {
+          color: #60a5fa !important;
+          border-bottom-color: #60a5fa !important;
+        }
+        [data-theme="dark"] .dacts {
+          background: #0f172a !important;
+          border-top-color: #1e293b !important;
+        }
+        [data-theme="dark"] .kv2 div {
+          border-color: #1e293b !important;
+          background: rgba(30, 41, 59, 0.4) !important;
+        }
+        [data-theme="dark"] .kv2 span {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .kv2 strong {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .scopebox {
+          border-color: #1e293b !important;
+          background: rgba(30, 41, 59, 0.4) !important;
+        }
+        [data-theme="dark"] .scopetag {
+          background: #1e293b !important;
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .route {
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .dsec h3 {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .dalert {
+          background: #271216 !important;
+          color: #fca5a5 !important;
+        }
+        [data-theme="dark"] .dalert.warn {
+          background: #271a0c !important;
+          color: #fcd34d !important;
+        }
+        [data-theme="dark"] .dinfo {
+          background: #0c1a30 !important;
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .amlist li {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .gates,
+        [data-theme="dark"] .evl {
+          border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .gate,
+        [data-theme="dark"] .evi {
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .evico {
+          background: #1e293b !important;
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .dialog {
+          background: #0f172a !important;
+          color: #f8fafc !important;
+          border: 1px solid #1e293b !important;
+        }
+        [data-theme="dark"] .dialog h2 {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .fprog {
+          background: #1e293b !important;
+        }
+        [data-theme="dark"] .roles legend {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .radio {
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .radio:has(input:checked) {
+          border-color: #38bdf8 !important;
+          background: #0c1a30 !important;
+        }
+        [data-theme="dark"] .radio:has(input:checked) .rdot {
+          border-color: #38bdf8 !important;
+        }
+        [data-theme="dark"] .tinput {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
       `}</style>
 
       <div className="flex flex-col gap-[18px] min-w-0">
@@ -1735,10 +1999,10 @@ export function SubletRequestsList() {
             <div className="text-xs font-bold uppercase tracking-wider text-[#D80B0B]">
               Renter workspace
             </div>
-            <h1 className="text-[34px] sm:text-[38px] font-extrabold text-[#0E2F73] tracking-tight leading-tight mt-1">
+            <h1 className="text-[34px] sm:text-[38px] font-extrabold text-[#0E2F73] dark:text-white tracking-tight leading-tight mt-1">
               Sublet Requests
             </h1>
-            <p className="text-[14px] sm:text-[15px] text-[#4A5878] mt-1.5">
+            <p className="text-[14px] sm:text-[15px] text-[#4A5878] dark:text-slate-400 mt-1.5">
               Request permission to sublet, respond to questions, review decisions and track approved sublets.
             </p>
           </div>
@@ -2251,7 +2515,7 @@ export function SubletRequestsList() {
 
         {/* Footnote */}
         <p className="text-xs sm:text-[13px] text-[#4A5878] px-1">
-          You request permission; your landlord/owner or their authorized agent decides. Zoiko Rooms routes and records the request — it doesn’t grant consent. Platform fee on sublet rent: ₹0.
+          You request permission; your landlord/owner or their authorized agent decides. Zoiko Rooms routes and records the request — it doesn’t grant consent. Platform fee on sublet rent: none.
         </p>
 
         {/* Empty State Reference Banner (shown when total requests count is 0) */}
@@ -2348,6 +2612,7 @@ export function SubletRequestsList() {
                   ["approval", "Approval"],
                   ["documents", "Documents"],
                   ["timeline", "Timeline"],
+                  ["messages", "Messages"],
                 ].map(([key, label]) => (
                   <button
                     key={key}
@@ -2476,7 +2741,11 @@ export function SubletRequestsList() {
                         </div>
                         <div>
                           <span>Platform fee on sublet rent</span>
-                          <strong>₹0</strong>
+                          <strong>
+                            {occupancyMap.get(activeRequest.currentOccupancyId)?.currency
+                              ? formatCurrency(0, occupancyMap.get(activeRequest.currentOccupancyId)!.currency)
+                              : "None"}
+                          </strong>
                         </div>
                       </div>
                       <p className="muted small">
@@ -2591,6 +2860,7 @@ export function SubletRequestsList() {
                             </span>
                           </div>
 
+                          {/* Bug ZR 95: Replaced with sticky footer "Submit Response" button so user doesn't need to scroll to find it
                           <button
                             type="button"
                             className="btn btn-navy w-full"
@@ -2599,6 +2869,7 @@ export function SubletRequestsList() {
                           >
                             {infoSubmitting ? "Submitting..." : "Submit Response"}
                           </button>
+                          */}
                         </div>
                       </div>
                     ) : activeRequest.infoResponseNote ? (
@@ -2651,6 +2922,29 @@ export function SubletRequestsList() {
                       </>
                     ) : (
                       <p className="muted">Permission in principle — no subtenant named yet.</p>
+                    )}
+                  </div>
+                )}
+
+                {/* MESSAGES TAB -- the person named on the request, once it has been sent (ZR-55) */}
+                {drawerTab === "messages" && (
+                  <div className="space-y-4">
+                    {activeRequest.status !== "draft" && activeRequest.proposedRenterPartyId ? (
+                      <>
+                        <SubletChatThread
+                          subletRequestId={activeRequest.id}
+                          counterpartName={activeRequest.proposedRenterName || "the person you sublet to"}
+                        />
+                        <p className="muted small">
+                          This is your private conversation with the person you sublet to. Messages to your host go from
+                          My Rentals &rarr; Messages, and the host&apos;s conversations stay separate.
+                        </p>
+                      </>
+                    ) : (
+                      <p className="muted">
+                        Once the request is sent to the host and names the person you sublet to, you can message them here.
+                        Messages to your host go from My Rentals &rarr; Messages.
+                      </p>
                     )}
                   </div>
                 )}
@@ -2903,63 +3197,78 @@ export function SubletRequestsList() {
               </div>
 
               {/* Drawer Footer Actions */}
-              <div className="dacts">
-                {HISTORY_STATUSES.has(activeRequest.status) ? (
-                  <p className="muted small">Read-only history.</p>
-                ) : activeRequest.status === "draft" ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-navy"
-                      onClick={() => {
-                        closeDrawer();
-                        openCreateWizard(activeRequest.currentOccupancyId);
-                      }}
-                    >
-                      Continue Draft
-                    </button>
-                    <span className="flex-grow" />
-                    <button
-                      type="button"
-                      className="btn btn-ghost text-red-600"
-                      onClick={() => setWithdrawTarget(activeRequest)}
-                    >
-                      Delete draft
-                    </button>
-                  </>
-                ) : activeRequest.status === "approved" ? (
-                  <>
-                    <a
-                      href={tenantSubletDecisionRecordUrl(activeRequest.id)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-navy"
-                    >
-                      View Next Steps
-                    </a>
-                  </>
-                ) : (
-                  <>
-                    {activeRequest.status === "more_information_requested" && (
+              {activeRequest.status !== "approved" && (
+                <div className="dacts">
+                  {HISTORY_STATUSES.has(activeRequest.status) ? (
+                    <p className="muted small">Read-only history.</p>
+                  ) : activeRequest.status === "draft" ? (
+                    <>
                       <button
                         type="button"
-                        className="btn btn-red"
-                        onClick={() => setDrawerTab("info")}
+                        className="btn btn-navy"
+                        onClick={() => {
+                          closeDrawer();
+                          openCreateWizard(activeRequest.currentOccupancyId);
+                        }}
                       >
-                        Respond
+                        Continue Draft
                       </button>
-                    )}
-                    <span className="flex-grow" />
-                    <button
-                      type="button"
-                      className="btn btn-ghost text-red-600"
-                      onClick={() => setWithdrawTarget(activeRequest)}
-                    >
-                      Withdraw Request
-                    </button>
-                  </>
-                )}
-              </div>
+                      <span className="flex-grow" />
+                      <button
+                        type="button"
+                        className="btn btn-ghost text-red-600"
+                        onClick={() => setWithdrawTarget(activeRequest)}
+                      >
+                        Delete draft
+                      </button>
+                    </>
+                  /* 
+                  ) : activeRequest.status === "approved" ? (
+                    <>
+                      <a
+                        href={tenantSubletDecisionRecordUrl(activeRequest.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-navy"
+                      >
+                        View Next Steps
+                      </a>
+                    </>
+                  */
+                  ) : (
+                    <>
+                      {activeRequest.status === "more_information_requested" && (
+                        drawerTab === "info" ? (
+                          <button
+                            type="button"
+                            className="btn btn-navy"
+                            disabled={infoSubmitting}
+                            onClick={() => handleSubmitInfoResponse(activeRequest.id)}
+                          >
+                            {infoSubmitting ? "Submitting..." : "Submit Response"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-red"
+                            onClick={() => setDrawerTab("info")}
+                          >
+                            Respond
+                          </button>
+                        )
+                      )}
+                      <span className="flex-grow" />
+                      <button
+                        type="button"
+                        className="btn btn-ghost text-red-600"
+                        onClick={() => setWithdrawTarget(activeRequest)}
+                      >
+                        Withdraw Request
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </aside>
           </div>,
           document.body
@@ -3097,8 +3406,7 @@ export function SubletRequestsList() {
                     const options: { value: SubletArrangementType; title: string; hint: string; needsSpace: boolean }[] = [
                       { value: "ASSIGNMENT_FULL", title: "Full handover", hint: "You move out and they take over the room completely", needsSpace: false },
                       { value: "REPLACEMENT_OCCUPANT", title: "Replacement occupant", hint: "They replace you as the occupant", needsSpace: false },
-                      { value: "SUBLEASE_PARTIAL", title: "Sublease part of the room", hint: "You stay on; they get their own agreement", needsSpace: true },
-                      { value: "ADD_CO_TENANT", title: "Add a co-tenant", hint: "You both hold your own tenancy", needsSpace: true },
+                      { value: "ADD_CO_TENANT", title: "Add a co-tenant", hint: "You stay the tenant; they share the room and pay you", needsSpace: true },
                     ];
                     return (
                       <fieldset className="roles">
@@ -3120,7 +3428,7 @@ export function SubletRequestsList() {
                                 <strong>{opt.title}</strong>
                                 <br />
                                 <span className="muted small">
-                                  {disabled ? "Not available — this room is already at its occupant limit" : opt.hint}
+                                  {disabled ? "Not available — this room is set to one occupant. Ask your host to raise its occupant limit." : opt.hint}
                                 </span>
                               </span>
                             </label>
@@ -3233,14 +3541,16 @@ export function SubletRequestsList() {
                 <div className="space-y-3">
                   <div className="fgrid2">
                     <div className="field">
-                      <label htmlFor="f-rent">Proposed rent / month (₹)</label>
+                      <label htmlFor="f-rent">
+                        Proposed rent / month{wizardCurrency ? ` (${currencySymbol(wizardCurrency)})` : ""}
+                      </label>
                       <input
                         id="f-rent"
                         className="tinput"
                         inputMode="numeric"
                         value={wizardRent}
                         onChange={(e) => setWizardRent(e.target.value)}
-                        placeholder="e.g. 24000"
+                        placeholder={wizardOccupancy?.monthlyRent ? `e.g. ${Math.round(wizardOccupancy.monthlyRent)}` : "Amount per month"}
                       />
                     </div>
                     <div className="field">
@@ -3256,16 +3566,6 @@ export function SubletRequestsList() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="f-dep">Proposed deposit (optional)</label>
-                      <input
-                        id="f-dep"
-                        className="tinput"
-                        value={wizardDeposit}
-                        onChange={(e) => setWizardDeposit(e.target.value)}
-                        placeholder="Leave blank if none"
-                      />
-                    </div>
-                    <div className="field">
                       <label htmlFor="f-occ">Occupants</label>
                       <select
                         id="f-occ"
@@ -3279,7 +3579,7 @@ export function SubletRequestsList() {
                     </div>
                   </div>
                   <p className="muted small">
-                    All terms are proposed until approved. Platform fee on sublet rent: ₹0.
+                    All terms are proposed until approved. Platform fee on sublet rent: {wizardCurrency ? formatCurrency(0, wizardCurrency) : "none"}.
                   </p>
                 </div>
               )}
@@ -3348,7 +3648,11 @@ export function SubletRequestsList() {
                     </div>
                     <div>
                       <span>Proposed rent</span>
-                      <strong>{wizardRent ? `₹${wizardRent} / month` : "Not specified"}</strong>
+                      <strong>
+                        {wizardRent
+                          ? `${wizardCurrency ? formatCurrency(Number(wizardRent.replace(/\D/g, "")), wizardCurrency) : wizardRent} / month`
+                          : "Not specified"}
+                      </strong>
                     </div>
                     <div>
                       <span>Proposed payee</span>
@@ -3454,12 +3758,15 @@ export function SubletRequestsList() {
           document.body
         )}
 
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="toast" role="status" aria-live="polite">
-          {toastMessage}
-        </div>
-      )}
+      {/* Toast Notification (Portaled directly to document.body so it is always on top of modals and drawers) */}
+      {typeof document !== "undefined" &&
+        toastMessage &&
+        createPortal(
+          <div className="toast" role="status" aria-live="polite">
+            {toastMessage}
+          </div>,
+          document.body
+        )}
     </>
   );
 }

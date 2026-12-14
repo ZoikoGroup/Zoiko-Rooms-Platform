@@ -30,6 +30,9 @@ from sqlalchemy.orm import Session
 
 from app.models.external_search import ExternalOpportunity, ProviderOutreach, SourceRightRegistry
 from app.services.audit_ext import log_external_search_event
+from app.services.external_candidate_fields import (
+    apply_canonical_fields, find_canonical_match, is_fixture, key_for, merge_provenance, scope_for,
+)
 from app.services.external_search_crypto import encrypt_optional
 
 logger = logging.getLogger(__name__)
@@ -129,15 +132,24 @@ class PartnerFeedAdapter:
         permitted = set(src.permitted_fields or [])
         created: list[ExternalOpportunity] = []
         skipped = 0
+        merged = fixtures = 0
         for item in items:
             external_id = str(item.get("external_id", "")).strip()
             if not external_id:
+                continue
+            if is_fixture(item):
+                fixtures += 1  # SR-05: a test record is never source proof
                 continue
             dedupe = self._dedupe_hash(source_id, external_id)
             if db.scalar(
                 select(ExternalOpportunity.id).where(ExternalOpportunity.dedupe_hash == dedupe).limit(1)
             ):
                 skipped += 1
+                continue
+            canonical = find_canonical_match(db, key_for(item, scope_for(item, src), src), source_id)
+            if canonical is not None:
+                merge_provenance(canonical, src, item)  # SR-11: one candidate, both provenances
+                merged += 1
                 continue
 
             opp = ExternalOpportunity(
@@ -151,6 +163,7 @@ class PartnerFeedAdapter:
                 source_domain=src.source_brand_display_rule or (item.get("domain") or ""),
             )
             _apply_fields(opp, item, src)
+            apply_canonical_fields(opp, item, src)
             db.add(opp)
             db.flush()
             created.append(opp)
@@ -161,7 +174,7 @@ class PartnerFeedAdapter:
             resource_type="partner_feed",
             resource_id=source_id,
             correlation_id=correlation_id,
-            reason=f"created={len(created)} skipped_duplicates={skipped}",
+            reason=f"created={len(created)} skipped_duplicates={skipped} merged={merged} fixtures_rejected={fixtures}",
         )
         return created
 
@@ -202,10 +215,13 @@ class PartnerFeedAdapter:
             )
         }
         seen: set[str] = set()
-        created = updated = 0
+        created = updated = merged = fixtures = 0
         for item in items:
             external_id = str(item.get("external_id", "")).strip()
             if not external_id:
+                continue
+            if is_fixture(item):
+                fixtures += 1
                 continue
             dedupe = self._dedupe_hash(source_id, external_id)
             if dedupe in seen:
@@ -213,6 +229,11 @@ class PartnerFeedAdapter:
             seen.add(dedupe)
             opp = existing.get(dedupe)
             if opp is None:
+                canonical = find_canonical_match(db, key_for(item, scope_for(item, src), src), source_id)
+                if canonical is not None:
+                    merge_provenance(canonical, src, item, now)
+                    merged += 1
+                    continue
                 opp = ExternalOpportunity(
                     external_opportunity_id=f"pf_{source_id}_{external_id}"[:100],
                     source_id=source_id,
@@ -228,6 +249,7 @@ class PartnerFeedAdapter:
             else:
                 updated += 1
             _apply_fields(opp, item, src)
+            apply_canonical_fields(opp, item, src, now)
             opp.discovered_at = now
 
         removed = 0
@@ -247,7 +269,7 @@ class PartnerFeedAdapter:
             resource_type="partner_feed",
             resource_id=source_id,
             correlation_id=correlation_id,
-            reason=f"created={created} updated={updated} removed={removed}",
+            reason=f"created={created} updated={updated} removed={removed} merged={merged} fixtures_rejected={fixtures}",
         )
         return {"created": created, "updated": updated, "removed": removed}
 

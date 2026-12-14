@@ -24,7 +24,7 @@ import {
   signOwnAgreement,
   withdrawRentalApplication,
   tenantAgreementPdfUrl,
-  listPublicListings,
+  listAllPublicListings,
   listMyChangeRequests,
   errorMessage,
   getOwnAgreementPaymentPreview,
@@ -263,10 +263,18 @@ export function ApplicationsManager() {
   // The sign modal can open straight from a list row, before the drawer has
   // loaded the offer -- fetch it so the card shows the real agreed terms.
   const [signOffer, setSignOffer] = useState<Offer | null>(null);
+  const [signActionError, setSignActionError] = useState("");
   useEffect(() => {
     if (!signModalApp) {
       setSignOffer(null);
+      setSignActionError("");
       return;
+    }
+    const agreementId = signModalApp.rawApp.agreementId;
+    if (agreementId) {
+      listOwnAgreementDisclosures(agreementId)
+        .then((loaded) => setDisclosures(loaded))
+        .catch(() => undefined);
     }
     if (offerDetails && offerDetails.applicationId === signModalApp.rawApp.id) {
       setSignOffer(offerDetails);
@@ -275,7 +283,16 @@ export function ApplicationsManager() {
     let cancelled = false;
     getOwnOffer(signModalApp.rawApp.id)
       .then((loaded) => {
-        if (!cancelled) setSignOffer(loaded);
+        if (!cancelled) {
+          setSignOffer(loaded);
+          if (loaded.agreement?.id && !agreementId) {
+            listOwnAgreementDisclosures(loaded.agreement.id)
+              .then((discs) => {
+                if (!cancelled) setDisclosures(discs);
+              })
+              .catch(() => undefined);
+          }
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -344,7 +361,7 @@ export function ApplicationsManager() {
     try {
       const [appsData, listingsData, changeReqs, conversations] = await Promise.all([
         listRentalApplications().catch(() => []),
-        listPublicListings({ limit: 100 }).then((res) => res.items).catch(() => []),
+        listAllPublicListings().then((res) => res.items).catch(() => []),
         listMyChangeRequests().catch(() => []),
         listRenterConversations().catch(() => []),
       ]);
@@ -390,9 +407,21 @@ export function ApplicationsManager() {
         raw.agreementStatus !== "SIGNED" &&
         raw.agreementStatus !== "ACTIVE";
 
+      const tenancyStarted = raw.agreementStatus === "SIGNED" || raw.agreementStatus === "ACTIVE";
+
       if (raw.status === "WITHDRAWN") {
         st = "withdrawn";
         outText = `You withdrew this application on ${appliedDate}.`;
+      } else if (raw.decision === "REJECTED" && !tenancyStarted) {
+        // The host declined -- show it as such, with the host's own message.
+        st = "notsel";
+        const declinedOn = raw.decidedAt ? ` on ${safeFormatDate(raw.decidedAt)}` : "";
+        outText = raw.decisionNote?.trim()
+          ? `The host declined your application${declinedOn}: "${raw.decisionNote.trim()}"`
+          : `The host declined your application${declinedOn}.`;
+      } else if (raw.status === "DECIDED" && raw.decision === "APPROVED" && !raw.offerStatus && !raw.agreementStatus) {
+        // Shortlisted/selected, no offer sent yet -- still in progress, not closed.
+        st = "review";
       } else if (raw.status === "DECIDED" && !hasLiveDeal) {
         if (raw.offerStatus === "DECLINED") {
           st = "odecl";
@@ -753,8 +782,9 @@ export function ApplicationsManager() {
     }
     setActionBusy(true);
     setSignError(false);
+    setSignActionError("");
     try {
-      const agreementId = signModalApp.rawApp.agreementId;
+      const agreementId = signModalApp.rawApp.agreementId || signOffer?.agreement?.id;
       if (agreementId) {
         await signOwnAgreement(agreementId);
       }
@@ -765,7 +795,9 @@ export function ApplicationsManager() {
         handleOpenDrawer(signModalApp, "overview");
       }
     } catch (err) {
-      showToast(errorMessage(err, "Could not sign agreement."));
+      const msg = errorMessage(err, "Could not sign agreement.");
+      setSignActionError(msg);
+      showToast(msg);
     } finally {
       setActionBusy(false);
     }
@@ -811,14 +843,18 @@ export function ApplicationsManager() {
   };
 
   const handleAcknowledgeDisclosure = async (discId: number) => {
-    if (!selectedApp?.rawApp.agreementId) return;
+    const agrId = signModalApp?.rawApp.agreementId || selectedApp?.rawApp.agreementId;
+    if (!agrId) return;
     setAcknowledgingId(discId);
     try {
-      const updated = await acknowledgeOwnDisclosure(selectedApp.rawApp.agreementId, discId);
+      const updated = await acknowledgeOwnDisclosure(agrId, discId);
       setDisclosures((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
       showToast("Disclosure acknowledged.");
+      setSignActionError("");
     } catch (err) {
-      showToast(errorMessage(err, "Could not acknowledge disclosure."));
+      const msg = errorMessage(err, "Could not acknowledge disclosure.");
+      showToast(msg);
+      setSignActionError(msg);
     } finally {
       setAcknowledgingId(null);
     }
@@ -1109,6 +1145,7 @@ export function ApplicationsManager() {
         }
         .search-box {
           flex-grow: 1;
+          min-width: 0;
           display: flex;
           align-items: center;
           gap: 8px;
@@ -1401,18 +1438,28 @@ export function ApplicationsManager() {
         }
         .drawer {
           position: relative;
-          width: 520px;
+          width: 540px;
           max-width: 100%;
           height: 100%;
-          overflow-y: auto;
           background: #ffffff;
           border-radius: 24px 0 0 24px;
-          padding: 24px;
           display: flex;
           flex-direction: column;
-          gap: 18px;
           box-shadow: -20px 0 50px rgba(8, 22, 56, 0.25);
           animation: slide 0.22s ease-out;
+          overflow: hidden;
+        }
+        .dhead-sticky {
+          flex-shrink: 0;
+          background: #ffffff;
+          padding: 24px 24px 0 24px;
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+          border-bottom: 1px solid #e1e7f1;
+          position: sticky;
+          top: 0;
+          z-index: 10;
         }
         @keyframes slide {
           from {
@@ -1429,6 +1476,7 @@ export function ApplicationsManager() {
           justify-content: space-between;
           align-items: flex-start;
           gap: 12px;
+          flex-shrink: 0;
         }
         .dhead h2 {
           font-size: 21px;
@@ -1446,6 +1494,7 @@ export function ApplicationsManager() {
           align-items: center;
           gap: 10px;
           flex-wrap: wrap;
+          flex-shrink: 0;
         }
         .tracker {
           list-style: none;
@@ -1454,6 +1503,7 @@ export function ApplicationsManager() {
           display: flex;
           gap: 6px;
           flex-wrap: wrap;
+          flex-shrink: 0;
         }
         .tracker li {
           display: inline-flex;
@@ -1498,13 +1548,19 @@ export function ApplicationsManager() {
         }
         .dtabs {
           display: flex;
-          gap: 2px;
-          border-bottom: 1px solid #e1e7f1;
+          gap: 4px;
           overflow-x: auto;
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+          flex-shrink: 0;
+          margin-bottom: -1px;
+        }
+        .dtabs::-webkit-scrollbar {
+          display: none;
         }
         .dtab {
-          min-height: 42px;
-          padding: 0 12px;
+          height: 42px;
+          padding: 0 14px;
           border: 0;
           background: none;
           font-size: 13px;
@@ -1513,15 +1569,24 @@ export function ApplicationsManager() {
           border-bottom: 2px solid transparent;
           white-space: nowrap;
           cursor: pointer;
+          flex-shrink: 0;
+          transition: all 0.15s ease;
+        }
+        .dtab:hover {
+          color: #0e2f73;
         }
         .dtab[aria-selected="true"] {
           color: #0e2f73;
           border-bottom-color: #0e2f73;
+          font-weight: 800;
         }
         .dtbody {
+          flex: 1;
+          overflow-y: auto;
+          padding: 20px 24px 28px;
           display: flex;
           flex-direction: column;
-          gap: 16px;
+          gap: 18px;
         }
         .dalert,
         .dinfo {
@@ -1708,14 +1773,17 @@ export function ApplicationsManager() {
           left: 50%;
           bottom: 24px;
           transform: translateX(-50%);
-          z-index: 10000;
+          z-index: 10050;
           background: #0b1b3f;
           color: #ffffff;
           padding: 12px 18px;
           border-radius: 12px;
           font-size: 13.5px;
           font-weight: 600;
-          box-shadow: 0 12px 30px rgba(8, 22, 56, 0.3);
+          box-shadow: 0 12px 30px rgba(8, 22, 56, 0.4);
+          max-width: 90vw;
+          text-align: center;
+          pointer-events: none;
         }
         .empty-demo {
           position: relative;
@@ -1898,12 +1966,20 @@ export function ApplicationsManager() {
             width: 100%;
             border-radius: 0;
           }
+          .dhead-sticky {
+            padding: 16px 16px 0 16px;
+            gap: 12px;
+          }
+          .dtbody {
+            padding: 16px 16px 24px;
+          }
           .filters-wrap {
             grid-template-columns: 1fr;
             padding: 12px;
           }
           .filter-toggle {
             display: inline-flex;
+            flex-shrink: 0;
             align-items: center;
             gap: 6px;
             height: 46px;
@@ -1963,6 +2039,266 @@ export function ApplicationsManager() {
             font-size: 14px;
             font-weight: 700;
           }
+        }
+
+        /* ---------------- DARK MODE OVERRIDES ---------------- */
+        [data-theme="dark"] .head h1,
+        [data-theme="dark"] #title {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .head p {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .scard {
+          background: #0f172a !important;
+          border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .scard:hover {
+          border-color: #334155 !important;
+        }
+        [data-theme="dark"] .scard[aria-pressed="true"] {
+          border-color: #38bdf8 !important;
+          background: #0c1a30 !important;
+        }
+        [data-theme="dark"] .scard--action[aria-pressed="true"] {
+          border-color: #f43f5e !important;
+          background: #271216 !important;
+        }
+        [data-theme="dark"] .snum {
+          background: #1e293b !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .sico {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .stitle {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .shint {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .astrip {
+          background: #1f1315 !important;
+          border-color: #4c1d24 !important;
+        }
+        [data-theme="dark"] .atext {
+          color: #fca5a5 !important;
+        }
+        [data-theme="dark"] .filters-wrap {
+          background: #0f172a !important;
+          border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .search-box {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+        }
+        [data-theme="dark"] .search-box input {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .field label {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .field input,
+        [data-theme="dark"] .field select {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .fpanel.open {
+          background: #0f172a !important;
+          box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.5) !important;
+        }
+        [data-theme="dark"] .fsheet-head {
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .fsheet-head strong {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .workspace {
+          background: #0f172a !important;
+          border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .ws-bar {
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .tabs {
+          background: #1e293b !important;
+        }
+        [data-theme="dark"] .tab {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .tab[aria-selected="true"] {
+          background: #0f172a !important;
+          color: #f8fafc !important;
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4) !important;
+        }
+        [data-theme="dark"] .acols {
+          background: #131d31 !important;
+          color: #cbd5e1 !important;
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .acols div {
+          color: #cbd5e1 !important;
+        }
+        [data-theme="dark"] .arow {
+          border-bottom-color: #1e293b !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .arow:hover {
+          background: rgba(30, 41, 59, 0.35) !important;
+        }
+        [data-theme="dark"] .arow--action {
+          background: #1f1315 !important;
+        }
+        [data-theme="dark"] .aname {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .mono {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .price {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .price small {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .stage {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .dash {
+          color: #64748b !important;
+        }
+        [data-theme="dark"] .thumbsm {
+          background: #1e293b !important;
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .btn-outline {
+          background: #0f172a !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .btn-outline:hover {
+          border-color: #60a5fa !important;
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .btn-soft {
+          background: #1e293b !important;
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .btn-soft:hover {
+          background: #334155 !important;
+        }
+        [data-theme="dark"] .btn-ghost {
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .btn-ghost:hover {
+          background: #1e293b !important;
+        }
+        [data-theme="dark"] .icon-btn.bordered {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .icon-btn:hover {
+          background: #334155 !important;
+        }
+        [data-theme="dark"] .empty-demo {
+          background: #0f172a !important;
+          border-color: #334155 !important;
+        }
+        [data-theme="dark"] .empty-ill {
+          background: #1e293b !important;
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .ref-tag {
+          background: #1e293b !important;
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .drawer {
+          background: #0f172a !important;
+          color: #f8fafc !important;
+          border-left: 1px solid #1e293b !important;
+        }
+        [data-theme="dark"] .dhead-sticky {
+          background: #0f172a !important;
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .dhead h2 {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .dtabs {
+          border-bottom-color: #1e293b !important;
+        }
+        [data-theme="dark"] .dtab {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .dtab:hover {
+          color: #60a5fa !important;
+        }
+        [data-theme="dark"] .dtab[aria-selected="true"] {
+          color: #60a5fa !important;
+          border-bottom-color: #60a5fa !important;
+        }
+        [data-theme="dark"] .dacts {
+          background: #0f172a !important;
+          border-top-color: #1e293b !important;
+        }
+        [data-theme="dark"] .kv2 div {
+          border-color: #1e293b !important;
+          background: rgba(30, 41, 59, 0.4) !important;
+        }
+        [data-theme="dark"] .kv2 span {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .kv2 strong {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .dsec h3 {
+          color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .dalert {
+          background: #271216 !important;
+          color: #fca5a5 !important;
+        }
+        [data-theme="dark"] .dalert.warn {
+          background: #271a0c !important;
+          color: #fcd34d !important;
+        }
+        [data-theme="dark"] .dinfo {
+          background: #0c1a30 !important;
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .dialog {
+          background: #0f172a !important;
+          color: #f8fafc !important;
+          border: 1px solid #1e293b !important;
+        }
+        [data-theme="dark"] .dialog h2 {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .bub.in {
+          background: #1e293b !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .composer input {
+          background: #1e293b !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .drop {
+          background: #131d31 !important;
+          border-color: #2563eb !important;
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .check {
+          color: #f8fafc !important;
+        }
+        [data-theme="dark"] .unread {
+          background: #1e293b !important;
+          color: #93c5fd !important;
+        }
+        [data-theme="dark"] .vflag {
+          color: #94a3b8 !important;
         }
       `}</style>
 
@@ -2284,7 +2620,7 @@ export function ApplicationsManager() {
           </div>
 
           <div className="ws-right">
-            <span id="ws-count" className="text-sm text-[#4a5878]">
+            <span id="ws-count" className="text-sm text-[#4a5878] dark:text-slate-400">
               {filteredList.length} {filteredList.length === 1 ? "application" : "applications"}
             </span>
             {hasActiveFilters && (
@@ -2352,13 +2688,13 @@ export function ApplicationsManager() {
                   <div className="flex flex-col gap-1">
                     <span className="zl">Application</span>
                     <strong className="mono">#{x.id}</strong>
-                    <span className="text-xs text-[#4a5878]">Applied {x.applied}</span>
+                    <span className="text-xs text-[#4a5878] dark:text-slate-400">Applied {x.applied}</span>
                   </div>
 
                   {/* Requested Terms */}
                   <div className="flex flex-col gap-1">
                     <span className="zl">Requested terms</span>
-                    <strong className="text-sm">
+                    <strong className="text-sm dark:text-white">
                       {safeFormatDate(x.mi)} · {x.dur}
                     </strong>
                     <span className="price">
@@ -2483,7 +2819,7 @@ export function ApplicationsManager() {
         {/* Empty state when filters return 0 */}
         {!loading && filteredList.length === 0 && (
           <div className="flex flex-col items-center justify-center p-12 text-center gap-3">
-            <strong className="text-base text-[#0B1B3F]">No applications match these filters.</strong>
+            <strong className="text-base text-[#0B1B3F] dark:text-white">No applications match these filters.</strong>
             <button
               type="button"
               className="btn btn-navy btn-sm"
@@ -2496,7 +2832,7 @@ export function ApplicationsManager() {
       </section>
 
       {/* Footer Snapshot Disclaimer */}
-      <p className="text-xs text-[#5b6886] px-1">
+      <p className="text-xs text-[#5b6886] dark:text-slate-400 px-1">
         Requested terms are a snapshot of the listing when you applied. Interest in rooms found outside Zoiko Rooms appears in Find a Room, not here.
       </p>
 
@@ -2507,8 +2843,8 @@ export function ApplicationsManager() {
             <SvgIcon name="check" size={30} strokeWidth={1.8} color="#0E2F73" />
           </div>
           <div>
-            <strong className="text-base text-[#0B1B3F]">No applications yet</strong>
-            <div className="text-sm text-[#4a5878]">You have not applied for a room yet.</div>
+            <strong className="text-base text-[#0B1B3F] dark:text-white">No applications yet</strong>
+            <div className="text-sm text-[#4a5878] dark:text-slate-400">You have not applied for a room yet.</div>
           </div>
           <Link href="/find-a-room" className="btn btn-navy btn-sm ml-auto">
             <SvgIcon name="search" size={14} strokeWidth={2.4} />
@@ -2530,8 +2866,10 @@ export function ApplicationsManager() {
               onClick={handleCloseDrawer}
             />
             <aside className="drawer">
-              {/* Drawer Header */}
-              <div className="dhead">
+              {/* Sticky Top Header Section (Header + Badges + Tracker + Tabs) */}
+              <div className="dhead-sticky">
+                {/* Drawer Header */}
+                <div className="dhead">
                 <div className="dwho">
                   <span className="thumbsm lg" aria-hidden="true">
                     <SvgIcon name="building" size={22} strokeWidth={2} />
@@ -2624,6 +2962,7 @@ export function ApplicationsManager() {
                     {tabLabel}
                   </button>
                 ))}
+                </div>
               </div>
 
               {/* Drawer Body */}
@@ -3352,6 +3691,7 @@ export function ApplicationsManager() {
                 setSignModalApp(null);
                 setSignAck(false);
                 setSignError(false);
+                setSignActionError("");
               }}
             />
             <div className="dialog">
@@ -3440,6 +3780,13 @@ export function ApplicationsManager() {
                 <p className="text-xs font-bold text-[#b42318]">
                   Confirm you’ve read the agreement to sign.
                 </p>
+              )}
+
+              {signActionError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-[#b42318] text-xs font-semibold flex items-center gap-2">
+                  <SvgIcon name="info" size={16} strokeWidth={2.2} />
+                  <span>{signActionError}</span>
+                </div>
               )}
 
               <div className="dlg-acts">
@@ -3568,12 +3915,15 @@ export function ApplicationsManager() {
           document.body
         )}
 
-      {/* Floating Toast Notification */}
-      {toastMessage && (
-        <div className="toast" role="status" aria-live="polite">
-          {toastMessage}
-        </div>
-      )}
+      {/* Floating Toast Notification (Portaled directly to document.body so it is always on top of modals and drawers) */}
+      {typeof document !== "undefined" &&
+        toastMessage &&
+        createPortal(
+          <div className="toast" role="status" aria-live="polite">
+            {toastMessage}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

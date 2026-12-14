@@ -14,7 +14,14 @@ router = APIRouter(prefix="/api/users/notifications", tags=["user-notifications"
 def list_notifications(user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
     """Only ever the authenticated user's own notifications -- filtered by
     recipient_user_id on the backend, never trusted from the client."""
-    return crud.list_for_user(db, user.id)
+    from app.crud.notification_links import application_ids_for
+
+    items = crud.list_for_user(db, user.id)
+    links = application_ids_for(db, [(n.related_entity_type, n.related_entity_id) for n in items])
+    return [
+        NotificationRead.model_validate(n).model_copy(update={"application_id": links.get((n.related_entity_type, n.related_entity_id))})
+        for n in items
+    ]
 
 
 @router.get("/unread-count", response_model=UnreadCountRead)
@@ -51,4 +58,5 @@ def put_preferences(
     return crud.update_preference(
         db, pref, opted_out_categories=payload.opted_out_categories, quiet_hours_enabled=payload.quiet_hours_enabled,
         quiet_hours_start_minute=payload.quiet_hours_start_minute, quiet_hours_end_minute=payload.quiet_hours_end_minute,
+        time_zone=payload.time_zone, set_time_zone="time_zone" in payload.model_fields_set,
     )

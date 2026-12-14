@@ -27,6 +27,7 @@ import {
 } from "@/lib/chat";
 import { listContactEmails, markContactEmailRead, getUnreadCount, ContactEmail } from "@/lib/contact-email";
 import { listExternalOutreachQueue, OutreachQueueItem } from "@/lib/external-search";
+import { OutreachQueueRow } from "@/components/admin/OutreachQueueRow";
 import { MarkdownMessage } from "@/components/admin/chat/MarkdownMessage";
 import { AssistantAvatar } from "@/components/chat/AssistantAvatar";
 import { cn } from "@/lib/utils";
@@ -802,29 +803,7 @@ export function AdminChatPanel({ open, onClose }: AdminChatPanelProps) {
                 </p>
               )}
               {!queueLoading && queueRows.map((row) => (
-                <div
-                  key={row.outreachId}
-                  className="rounded-xl border border-slate-100 bg-white px-3.5 py-3 dark:border-white/5 dark:bg-white/[0.02]"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
-                        {row.requestedByEmail || `User #${row.requestedByUserId}`}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-400">
-                        {row.approxLocation || "Approximate area hidden"} · {relativeTime(row.requestedAt as string)}
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                      {row.outreachStatus}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>{row.channel}</span>
-                    <span>Not verified by Zoiko Rooms</span>
-                    <span className="truncate">{row.externalOpportunityId}</span>
-                  </div>
-                </div>
+                <OutreachQueueRow key={row.outreachId} row={row} onSent={openQueue} />
               ))}
             </div>
           </div>

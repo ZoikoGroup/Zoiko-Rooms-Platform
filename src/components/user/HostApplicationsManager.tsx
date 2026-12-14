@@ -1,41 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
-  Building2,
-  Calendar,
   Check,
   CheckCircle2,
   Clock,
   Eye,
   FileSignature,
-  FileText,
   Inbox,
   Info,
   Lock,
   MessageSquare,
   MoreHorizontal,
   Pause,
-  RefreshCw,
   RotateCcw,
   Search,
   Send,
-  ShieldCheck,
   Star,
-  User,
-  Users,
   X,
   XCircle,
 } from "lucide-react";
 import { ApiError } from "@/lib/api-client";
 import {
-  RentalMessage, Application, HostedListing, Property, Offer } from "@/lib/types";
+  RentalMessage, RenterThread, Application, HostedListing, Property, Offer } from "@/lib/types";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 import {
   listHostApplicationMessages,
+  listHostRenterThreads,
   listHostConversations,
   sendHostApplicationMessage,
   decideHostedApplication,
@@ -49,6 +44,7 @@ import { HostOfferAgreementPanel } from "@/components/user/HostOfferAgreementPan
 import { Modal } from "@/components/ui/Modal";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
 import { Loader } from "@/components/ui/Loader";
+import { PageTitle } from "@/components/app/ui";
 
 export type ApplicationStatusKey =
   | "new"
@@ -108,7 +104,11 @@ function buildApplicationRecord(
     listing && listing.ownerId != null
       ? propertyMap.get(listing.ownerId)
       : undefined;
-  const latestDecision = app.decisions[app.decisions.length - 1];
+  // Latest by id -- never rely on the order decisions arrive in.
+  const latestDecision = app.decisions.reduce<(typeof app.decisions)[number] | undefined>(
+    (latest, d) => (!latest || d.id > latest.id ? d : latest),
+    undefined,
+  );
 
   let status: ApplicationStatusKey = "new";
   if (app.status === "WITHDRAWN") {
@@ -117,8 +117,11 @@ function buildApplicationRecord(
     status = "declined";
   } else if (app.offer) {
     status = "selected";
-  } else if (latestDecision?.decision === "APPROVED") {
+  } else if (latestDecision?.decision === "APPROVED" && latestDecision.reasonCode === "SHORTLISTED") {
     status = "short";
+  } else if (latestDecision?.decision === "APPROVED" && latestDecision.reasonCode !== "REVIEW_STARTED") {
+    // Selected (approved) but no offer yet -- the next step is creating one.
+    status = "selected";
   } else if (app.decisions.length > 0) {
     status = "review";
   }
@@ -138,7 +141,7 @@ function buildApplicationRecord(
     : "Rent not set";
 
   const termText = listing?.defaultTermMonths
-    ? `Minimum ${listing.defaultTermMonths} months`
+    ? `Minimum ${listing.defaultTermMonths} ${listing.defaultTermMonths === 1 ? "month" : "months"}`
     : "Term not set";
 
   const roomStatus = status === "selected" ? "offer" : "available";
@@ -149,6 +152,9 @@ function buildApplicationRecord(
   if (app.offer && app.offer.status === "SENT") {
     attention = `Offer for ${roomName} is pending renter acceptance.`;
     cta = "Review offer";
+  } else if (status === "selected" && !app.offer) {
+    attention = `${app.guestName} is selected for ${roomName} — create their offer.`;
+    cta = "Create offer";
   } else if (status === "new") {
     attention = `New application from ${app.guestName} needs review.`;
     cta = "Review";
@@ -222,14 +228,64 @@ export function HostApplicationsManager() {
   const [viewTab, setViewTab] = useState<"all" | "room">("all");
 
   // Interactive UI state
-  const [activeMenuId, setActiveMenuId] = useState<number | null>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   const [drawerTarget, setDrawerTarget] = useState<ApplicationRecord | null>(null);
   const [drawerTab, setDrawerTab] = useState<"overview" | "details" | "messages" | "history">(
     "overview"
   );
+
+  // Portal-based three-dots menu state
+  const [menuAnchor, setMenuAnchor] = useState<{
+    app: ApplicationRecord;
+    rect: DOMRect;
+  } | null>(null);
+  const portalMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuAnchor) return;
+
+    function handleClickOutside(event: MouseEvent | TouchEvent) {
+      const target = event.target as Node;
+      if (portalMenuRef.current && !portalMenuRef.current.contains(target)) {
+        setMenuAnchor(null);
+      }
+    }
+
+    function handleScrollOrResize() {
+      setMenuAnchor(null);
+    }
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("touchstart", handleClickOutside);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("touchstart", handleClickOutside);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [menuAnchor]);
+
+  // Lock body scroll when drawer is open
+  useEffect(() => {
+    if (!drawerTarget) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [drawerTarget]);
   const [chatInput, setChatInput] = useState("");
   // The real host <-> renter thread for the open application.
   const [thread, setThread] = useState<RentalMessage[]>([]);
+  // After a sublet the original renter and the subtenant each have their own
+  // thread with the host -- which one is open (by guest id).
+  const [renterThreads, setRenterThreads] = useState<RenterThread[]>([]);
+  const [threadGuestId, setThreadGuestId] = useState<string | null>(null);
 
   // Modals state
   const [pendingModal, setPendingModal] = useState<{
@@ -251,9 +307,15 @@ export function HostApplicationsManager() {
   const { toast, showToast } = useToast();
 
   // Load real backend data
+  // Only the first load shows the full-page loader. Later refreshes (after a
+  // decision, offer or agreement action) happen quietly in the background --
+  // swapping the page for a loader unmounted the open offer window, which then
+  // came back empty and offered "Create offer" for an offer that already
+  // existed (ZR double-click).
+  const hasLoadedOnce = useRef(false);
   const loadData = useCallback(async () => {
     try {
-      setLoading(true);
+      if (!hasLoadedOnce.current) setLoading(true);
       setConnectionError(null);
       const [apps, props, listings] = await Promise.all([
         listHostedApplications().catch((err) => {
@@ -271,6 +333,7 @@ export function HostApplicationsManager() {
       setRawApplications(apps);
       setRawProperties(props);
       setRawListings(listings);
+      hasLoadedOnce.current = true;
     } catch (err) {
       setConnectionError(errorMessage(err, "Failed to load applications from database."));
     } finally {
@@ -317,25 +380,17 @@ export function HostApplicationsManager() {
     setDeepLinkHandled(true);
   }, [deepLinkId, deepLinkHandled, appRecords]);
 
-  // Close menus on outside click or escape
+  // Close modals or drawer on escape
   useEffect(() => {
-    const handleGlobalClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target?.closest("[data-menu-container]")) {
-        setActiveMenuId(null);
-      }
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setActiveMenuId(null);
+        setMenuAnchor(null);
         if (pendingModal) setPendingModal(null);
         else if (drawerTarget) setDrawerTarget(null);
       }
     };
-    window.addEventListener("click", handleGlobalClick);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("click", handleGlobalClick);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [pendingModal, drawerTarget]);
@@ -355,7 +410,8 @@ export function HostApplicationsManager() {
     });
 
     const activeCount = appRecords.filter((x) => !CLOSED_STATUSES.includes(x.status)).length;
-    return { newCount, reviewCount, shortCount, actionCount, activeCount };
+    const historyCount = appRecords.length - activeCount;
+    return { newCount, reviewCount, shortCount, actionCount, activeCount, historyCount };
   }, [appRecords]);
 
   // Urgent attention items list
@@ -665,29 +721,49 @@ export function HostApplicationsManager() {
     if (!pendingModal) return;
     const app = pendingModal.app;
     try {
+      const sameDrawer = drawerTarget?.id === app.id;
       const sent = await sendHostApplicationMessage(
         app.id,
         `Could you please share your ${reqInfoItem.replace(" (where configured)", "").toLowerCase()}? ` +
           "Reply here in the chat when you have it.",
+        sameDrawer ? threadGuestId ?? undefined : undefined,
       );
-      if (drawerTarget?.id === app.id) setThread((prev) => [...prev, sent]);
-      showToast(`Request for ${reqInfoItem} sent to ${app.guestName} in the chat.`, "success");
+      if (sameDrawer) setThread((prev) => [...prev, sent]);
+      const recipient = sameDrawer && selectedRenter ? selectedRenter.name : app.guestName;
+      showToast(`Request for ${reqInfoItem} sent to ${recipient} in the chat.`, "success");
       setPendingModal(null);
     } catch (err) {
       showToast(errorMessage(err, "Could not send the request."), "error");
     }
   };
 
-  // Load the thread (and mark the renter's messages read) when the Messages tab opens.
+  // Who can be messaged on this application: the original renter and any
+  // subtenant. Opens on the current occupant (the subtenant after a handover).
   useEffect(() => {
     if (drawerTab !== "messages" || !drawerTarget) return;
+    setRenterThreads([]);
+    setThreadGuestId(null);
+    listHostRenterThreads(drawerTarget.id)
+      .then((renters) => {
+        setRenterThreads(renters);
+        const current = renters.find((r) => r.isCurrentOccupant) ?? renters[0];
+        setThreadGuestId(current?.guestId ?? null);
+      })
+      .catch(() => setRenterThreads([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawerTab, drawerTarget?.id]);
+
+  // Load the selected renter's thread (and mark their messages read).
+  useEffect(() => {
+    if (drawerTab !== "messages" || !drawerTarget || !threadGuestId) return;
     const applicationId = drawerTarget.id;
     setThread([]);
     const refresh = () =>
-      listHostApplicationMessages(applicationId)
+      listHostApplicationMessages(applicationId, threadGuestId)
         .then((items) => {
           setThread(items);
           setUnreadByApp((prev) => ({ ...prev, [applicationId]: 0 }));  // opening marks them read
+          setRenterThreads((prev) => prev.map((r) => (r.guestId === threadGuestId ? { ...r, unreadCount: 0 } : r)));
         })
         .catch(() => undefined);
     refresh();
@@ -695,15 +771,17 @@ export function HostApplicationsManager() {
     const timer = window.setInterval(refresh, 15000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawerTab, drawerTarget?.id]);
+  }, [drawerTab, drawerTarget?.id, threadGuestId]);
+
+  const selectedRenter = renterThreads.find((r) => r.guestId === threadGuestId) ?? null;
 
   const handleSendMessage = async () => {
     if (!drawerTarget || !chatInput.trim()) return;
     try {
-      const sent = await sendHostApplicationMessage(drawerTarget.id, chatInput.trim());
+      const sent = await sendHostApplicationMessage(drawerTarget.id, chatInput.trim(), threadGuestId ?? undefined);
       setThread((prev) => [...prev, sent]);
       setChatInput("");
-      showToast("Message sent to applicant.", "success");
+      showToast(`Message sent to ${selectedRenter?.name ?? "the renter"}.`, "success");
     } catch (err) {
       showToast(errorMessage(err, "Could not send your message."), "error");
     }
@@ -724,17 +802,112 @@ export function HostApplicationsManager() {
     return <Loader label="Loading host applications from database..." />;
   }
 
+  // Render portal-anchored 3-dots menu that dynamically flips upward if near the bottom of the screen
+  function renderPortalMenu() {
+    if (typeof window === "undefined" || !menuAnchor) return null;
+
+    const { app, rect } = menuAnchor;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const menuHeightEstimate = 260;
+    const openUpward = spaceBelow < menuHeightEstimate && spaceAbove > spaceBelow;
+    const rightOffset = Math.max(12, window.innerWidth - rect.right);
+    const isClosed = CLOSED_STATUSES.includes(app.status);
+
+    const style: React.CSSProperties = {
+      position: "fixed",
+      right: `${rightOffset}px`,
+      zIndex: 9999,
+      ...(openUpward
+        ? { bottom: `${window.innerHeight - rect.top + 6}px` }
+        : { top: `${rect.bottom + 6}px` }),
+    };
+
+    return createPortal(
+      <div
+        ref={portalMenuRef}
+        onClick={(e) => e.stopPropagation()}
+        style={style}
+        className="min-w-[200px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setMenuAnchor(null);
+            openDrawer(app, "overview");
+          }}
+          className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
+        >
+          <Eye className="size-4 text-slate-500" />
+          <span>Open application</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMenuAnchor(null);
+            openDrawer(app, "messages");
+          }}
+          className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
+        >
+          <Send className="size-4 text-slate-500" />
+          <span>Message applicant</span>
+        </button>
+        {!isClosed && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuAnchor(null);
+                handleOpenReqInfoModal(app);
+              }}
+              className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
+            >
+              <Info className="size-4 text-slate-500" />
+              <span>Request information</span>
+            </button>
+            {app.status !== "short" && app.status !== "selected" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuAnchor(null);
+                  handleShortlist(app);
+                }}
+                className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
+              >
+                <Star className="size-4 text-purple-600" />
+                <span>Shortlist</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMenuAnchor(null);
+                handleOpenDeclineModal(app);
+              }}
+              className="w-full h-10 px-3 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2.5 text-xs font-bold text-[#B42318] transition cursor-pointer text-left border-t border-slate-100 dark:border-slate-800 mt-1 pt-1"
+            >
+              <XCircle className="size-4 text-[#B42318]" />
+              <span>Decline</span>
+            </button>
+          </>
+        )}
+      </div>,
+      document.body
+    );
+  }
+
   return (
     <div className="w-full space-y-5 font-sans">
+      {renderPortalMenu()}
       {/* 1. Page Header (Without Application settings button) */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
         <div className="space-y-1.5 max-w-3xl">
-          <p className="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading">
-            Host workspace
-          </p>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white font-heading tracking-tight leading-tight">
-            Applications
-          </h1>
+          <PageTitle
+            eyebrow="Host workspace"
+            eyebrowClassName="text-[11px] font-bold text-[#D80B0B] dark:text-red-400 uppercase tracking-widest font-heading"
+            title="Applications"
+            className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white font-heading tracking-tight leading-tight"
+          />
           <p className="text-xs sm:text-sm md:text-base text-slate-500 dark:text-slate-400 font-normal leading-relaxed">
             Review applicants, compare relevant rental details, communicate with renters, and progress selected
             applicants to the next stage.
@@ -779,99 +952,57 @@ export function HostApplicationsManager() {
         </div>
       ) : null}
 
-      {/* 2. Four Interactive Status Metric Cards (Dynamically calculated) */}
+      {/* 2. Four Interactive Status Metric Cards (Dynamically calculated).
+          Phones: number, then the full label and hint underneath (nothing cut off), the
+          small icon in the corner. Wider screens: number and text side by side. */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
-        {/* New Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "new" ? "" : "new"))}
-          aria-pressed={cardFilter === "new"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "new"
-              ? "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-[#05603A] dark:text-emerald-400 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.newCount}
+        {(
+          [
+            { key: "new", label: "New", hint: "Not yet reviewed", count: counts.newCount,
+              tile: "bg-emerald-50 dark:bg-emerald-950/40 text-[#05603A] dark:text-emerald-400",
+              active: "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20",
+              icon: <span className="block size-2.5 rounded-full bg-[#05603A]" /> },
+            { key: "review", label: "In Review", hint: "You’ve started review", count: counts.reviewCount,
+              tile: "bg-blue-50 dark:bg-blue-950/40 text-[#1D3F8F] dark:text-blue-300",
+              active: "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20",
+              icon: <Eye className="size-4 text-[#1D3F8F]" /> },
+            { key: "short", label: "Shortlisted", hint: "Kept for consideration", count: counts.shortCount,
+              tile: "bg-purple-50 dark:bg-purple-950/40 text-[#5B2AB8] dark:text-purple-300",
+              active: "border-[#5B2AB8] bg-[#F9F5FF] dark:bg-purple-950/20",
+              icon: <Star className="size-4 text-[#5B2AB8]" /> },
+            { key: "action", label: "Action Required", hint: "Deadline or review", count: counts.actionCount,
+              tile: "bg-red-50 dark:bg-red-950/40 text-[#B42318] dark:text-red-400",
+              active: "border-[#B42318] bg-[#FFF7F7] dark:bg-red-950/20",
+              icon: <AlertTriangle className="size-4 text-[#B42318]" /> },
+          ] as const
+        ).map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            onClick={() => setCardFilter((prev) => (prev === c.key ? "" : c.key))}
+            aria-pressed={cardFilter === c.key}
+            className={`relative p-4 rounded-2xl border-2 transition text-left shadow-2xs cursor-pointer ${
+              cardFilter === c.key
+                ? c.active
+                : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
+            }`}
+          >
+            <span className="absolute right-3.5 top-3.5" aria-hidden>
+              {c.icon}
             </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">New</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Not yet reviewed</p>
-            </div>
-          </div>
-          <div className="size-2.5 rounded-full bg-[#05603A] self-start mt-1 shrink-0" />
-        </button>
-
-        {/* In Review Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "review" ? "" : "review"))}
-          aria-pressed={cardFilter === "review"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "review"
-              ? "border-[#0C2B4E] bg-[#F5F8FE] dark:bg-blue-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-[#1D3F8F] dark:text-blue-300 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.reviewCount}
+            <span className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3 sm:pr-5">
+              <span className={`size-11 sm:size-12 rounded-xl font-extrabold text-2xl font-heading flex items-center justify-center shrink-0 ${c.tile}`}>
+                {c.count}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] sm:text-base font-extrabold leading-tight text-[#0C2B4E] dark:text-white font-heading">
+                  {c.label}
+                </span>
+                <span className="mt-1 block text-xs leading-snug text-slate-500 dark:text-slate-400">{c.hint}</span>
+              </span>
             </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">In Review</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">You’ve started review</p>
-            </div>
-          </div>
-          <Eye className="size-4 text-[#1D3F8F] self-start mt-1 shrink-0" />
-        </button>
-
-        {/* Shortlisted Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "short" ? "" : "short"))}
-          aria-pressed={cardFilter === "short"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "short"
-              ? "border-[#5B2AB8] bg-[#F9F5FF] dark:bg-purple-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-[#5B2AB8] dark:text-purple-300 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.shortCount}
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">Shortlisted</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Kept for consideration</p>
-            </div>
-          </div>
-          <Star className="size-4 text-[#5B2AB8] self-start mt-1 shrink-0" />
-        </button>
-
-        {/* Action Required Card */}
-        <button
-          type="button"
-          onClick={() => setCardFilter((prev) => (prev === "action" ? "" : "action"))}
-          aria-pressed={cardFilter === "action"}
-          className={`p-4 rounded-2xl border-2 transition text-left flex items-center justify-between gap-3 shadow-2xs cursor-pointer ${
-            cardFilter === "action"
-              ? "border-[#B42318] bg-[#FFF7F7] dark:bg-red-950/20"
-              : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300"
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="size-12 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#B42318] dark:text-red-400 font-extrabold text-2xl font-heading flex items-center justify-center shrink-0">
-              {counts.actionCount}
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-[#0C2B4E] dark:text-white font-heading">Action Required</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Deadline or review</p>
-            </div>
-          </div>
-          <AlertTriangle className="size-4 text-[#B42318] self-start mt-1 shrink-0" />
-        </button>
+          </button>
+        ))}
       </div>
 
       {/* 3. Action Strip (Dynamic attention items) */}
@@ -896,7 +1027,7 @@ export function HostApplicationsManager() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (item.cta === "Review offer") {
+                    if (item.cta === "Review offer" || item.cta === "Create offer") {
                       setOfferAgreementTarget(item);
                     } else {
                       openDrawer(item, "overview");
@@ -911,6 +1042,32 @@ export function HostApplicationsManager() {
           </div>
         </div>
       )}
+
+      {/* Current / History tabs -- declined, withdrawn and expired applicants live in History */}
+      <div className="inline-flex gap-1 p-1 rounded-xl bg-[#eef2f9] dark:bg-slate-800 self-start" role="tablist">
+        {([
+          ["current", "Current", counts.activeCount],
+          ["history", "History", counts.historyCount],
+        ] as const).map(([key, label, count]) => {
+          const selected = key === "history" ? statusFilter === "closed" : statusFilter !== "closed";
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setStatusFilter(key === "history" ? "closed" : "active")}
+              className={`min-h-[38px] px-4 rounded-[9px] text-[13px] font-bold font-heading transition cursor-pointer ${
+                selected
+                  ? "bg-white dark:bg-slate-900 text-[#0e2f73] dark:text-white shadow-sm"
+                  : "text-[#3a4866] dark:text-slate-400"
+              }`}
+            >
+              {label} <span className="font-normal">({count})</span>
+            </button>
+          );
+        })}
+      </div>
 
       {/* 4. Search and Rounded Filters Bar */}
       <div className="w-full bg-white dark:bg-slate-900 rounded-[24px] border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
@@ -1388,7 +1545,7 @@ export function HostApplicationsManager() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (app.cta === "Review offer") {
+                              if (app.cta === "Review offer" || app.cta === "Create offer") {
                                 setOfferAgreementTarget(app);
                               } else {
                                 openDrawer(app, "overview");
@@ -1442,85 +1599,23 @@ export function HostApplicationsManager() {
                         )}
 
                         {/* 3-Dots More Menu */}
-                        <div className="relative">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveMenuId((curr) => (curr === app.id ? null : app.id));
-                            }}
-                            aria-expanded={activeMenuId === app.id}
-                            className="size-9 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 transition cursor-pointer"
-                          >
-                            <MoreHorizontal className="size-4" />
-                          </button>
-
-                          {activeMenuId === app.id && (
-                            <div className="absolute right-0 top-11 z-30 min-w-[200px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveMenuId(null);
-                                  openDrawer(app, "overview");
-                                }}
-                                className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
-                              >
-                                <Eye className="size-4 text-slate-500" />
-                                <span>Open application</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveMenuId(null);
-                                  openDrawer(app, "messages");
-                                }}
-                                className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
-                              >
-                                <Send className="size-4 text-slate-500" />
-                                <span>Message applicant</span>
-                              </button>
-                              {!isClosed && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setActiveMenuId(null);
-                                      handleOpenReqInfoModal(app);
-                                    }}
-                                    className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
-                                  >
-                                    <Info className="size-4 text-slate-500" />
-                                    <span>Request information</span>
-                                  </button>
-                                  {app.status !== "short" && app.status !== "selected" && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setActiveMenuId(null);
-                                        handleShortlist(app);
-                                      }}
-                                      className="w-full h-10 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-bold text-[#0C2B4E] dark:text-white transition cursor-pointer text-left"
-                                    >
-                                      <Star className="size-4 text-purple-600" />
-                                      <span>Shortlist</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setActiveMenuId(null);
-                                      handleOpenDeclineModal(app);
-                                    }}
-                                    className="w-full h-10 px-3 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2.5 text-xs font-bold text-[#B42318] transition cursor-pointer text-left border-t border-slate-100 dark:border-slate-800 mt-1 pt-1"
-                                  >
-                                    <XCircle className="size-4 text-[#B42318]" />
-                                    <span>Decline</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (menuAnchor?.app.id === app.id) {
+                              setMenuAnchor(null);
+                            } else {
+                              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                              setMenuAnchor({ app, rect });
+                            }
+                          }}
+                          aria-expanded={menuAnchor?.app.id === app.id}
+                          className="size-9 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 transition cursor-pointer shrink-0"
+                          aria-label="More actions"
+                        >
+                          <MoreHorizontal className="size-4" />
+                        </button>
                       </div>
                     </article>
                   );
@@ -1537,9 +1632,9 @@ export function HostApplicationsManager() {
       </p>
 
       {/* ========================================================================= */}
-      {/* 6. SLIDE-OUT DRAWER PANEL                                                 */}
+      {/* 6. SLIDE-OUT DRAWER PANEL (Portaled to document.body to avoid CSS transform clipping) */}
       {/* ========================================================================= */}
-      {drawerTarget && (
+      {mounted && drawerTarget && createPortal(
         <div className="fixed inset-0 z-50 flex justify-end">
           <div
             className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-200"
@@ -1754,13 +1849,47 @@ export function HostApplicationsManager() {
               {/* TAB 3: MESSAGES */}
               {drawerTab === "messages" && (
                 <div className="space-y-4">
+                  {renterThreads.length > 1 && (
+                    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Who you're messaging">
+                      {renterThreads.map((r) => (
+                        <button
+                          key={r.guestId}
+                          type="button"
+                          role="tab"
+                          aria-selected={r.guestId === threadGuestId}
+                          onClick={() => setThreadGuestId(r.guestId)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                            r.guestId === threadGuestId
+                              ? "border-[#0E2F73] bg-[#0E2F73] text-white"
+                              : "border-slate-200 bg-white text-slate-600 hover:text-[#0E2F73] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          {r.name} · {r.role === "SUBTENANT" ? "Subtenant" : "Original renter"}
+                          {r.unreadCount > 0 && (
+                            <span className="inline-flex min-w-4 h-4 px-1 items-center justify-center rounded-full bg-[#D80B0B] text-white text-[10px]">
+                              {r.unreadCount}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {selectedRenter && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Messaging <strong className="text-slate-700 dark:text-slate-200">{selectedRenter.name}</strong>
+                      {selectedRenter.role === "SUBTENANT" ? " — the subtenant now living in this room" : " — the original renter"}
+                      {selectedRenter.isCurrentOccupant ? "" : selectedRenter.role === "APPLICANT" && renterThreads.length > 1 ? " (moved out)" : ""}.
+                    </p>
+                  )}
                   <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
-                    {drawerTarget.messages.length === 0 && thread.length === 0 ? (
+                    {(selectedRenter?.role !== "SUBTENANT" ? drawerTarget.messages.length : 0) === 0 && thread.length === 0 ? (
                       <p className="text-xs text-slate-400 text-center py-6">No messages yet.</p>
                     ) : (
                       [
-                        // The renter's note from their application, then the live thread.
-                        ...drawerTarget.messages.map((m) => ({ isHost: false, text: m, time: drawerTarget.submittedDateText })),
+                        // The original renter's note from their application, then the live thread.
+                        ...(selectedRenter?.role === "SUBTENANT" ? [] : drawerTarget.messages).map((m) => ({
+                          isHost: false, text: m, time: drawerTarget.submittedDateText,
+                        })),
                         ...thread.map((m) => ({ isHost: m.senderRole === "HOST", text: m.body, time: formatDateTime(m.createdAt) })),
                       ].map(({ isHost, text, time }, idx) => {
                         return (
@@ -1790,7 +1919,7 @@ export function HostApplicationsManager() {
                           onKeyDown={(e) => {
                             if (e.key === "Enter") handleSendMessage();
                           }}
-                          placeholder={`Write a message to ${drawerTarget.guestName.split(" ")[0]}…`}
+                          placeholder={`Write a message to ${(selectedRenter?.name ?? drawerTarget.guestName).split(" ")[0]}…`}
                           className="flex-1 h-11 px-4 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs outline-none focus:ring-2 focus:ring-primary-500"
                         />
                         <button
@@ -1900,7 +2029,8 @@ export function HostApplicationsManager() {
               )}
             </div>
           </aside>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}
@@ -2111,7 +2241,7 @@ export function HostApplicationsManager() {
           open={Boolean(offerAgreementTarget)}
           onClose={() => setOfferAgreementTarget(null)}
           applicationId={offerAgreementTarget.id}
-          offerId={offerAgreementTarget.offer?.id ?? null}
+          offerId={(appRecords.find((a) => a.id === offerAgreementTarget.id) ?? offerAgreementTarget).offer?.id ?? null}
           renterName={offerAgreementTarget.guestName}
           onChanged={loadData}
         />

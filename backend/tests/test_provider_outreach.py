@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.services.external_search_crypto import encrypt_optional
 from app.models.external_search import ExternalOpportunity, ProviderOutreach
 from app.services.external_outreach import outreach_service
 from app.services.outreach_templates import FORBIDDEN_PHRASES, render_provider_outreach
@@ -60,6 +61,8 @@ def _seed_opportunity(db, *, source_id="s1", status="EXTERNAL_DISCOVERED",
         price_period="MONTH",
         room_type="ensuite",
         verification_status=verification_status,
+        provider_contact_encrypted=encrypt_optional(f"agent-{source_id}@example.com"),
+        contact_kind="LISTING_OFFICE",
     )
     db.add(opp)
     db.flush()

@@ -17,6 +17,11 @@ os.environ["EMAIL_PROVIDER"] = "file"
 # The app now assumes production unless told otherwise (core/config.py) --
 # the suite is explicitly a development environment.
 os.environ["ENVIRONMENT"] = "development"
+# Never fetch live exchange rates or look IPs up online from the suite.
+os.environ["FX_LIVE_ENABLED"] = "false"
+os.environ["IP_GEOLOCATION_URL"] = ""
+os.environ["IP_GEOLOCATION_FALLBACK_URL"] = ""
+os.environ["GEOIP_DATABASE_PATH"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,6 +41,17 @@ from app.models.user_account import UserAccount
 
 
 @pytest.fixture(autouse=True)
+def _external_outreach_switches_on(monkeypatch):
+    """ZR-EXT-OC-002 Appendix A: the outreach / onboarding / disclosure / inbox switches default to FALSE in the app.
+    The suite exercises those flows, so it turns them on; tests of the defaults set them back off explicitly."""
+    from app.core.config import settings as _s
+
+    for name in ("external_provider_outreach_enabled", "rentcast_outreach_enabled", "partner_onboarding_enabled",
+                 "renter_prospect_disclosure_enabled", "partner_secure_inbox_enabled"):
+        monkeypatch.setattr(_s, name, True)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_from_real_provider_credentials(monkeypatch):
     """Tests must never depend on -- or be silently changed by -- whatever
     real credentials happen to be in a developer's local backend/.env
@@ -49,15 +65,6 @@ def _isolate_from_real_provider_credentials(monkeypatch):
     monkeypatch.setattr(settings, "scheduler_enabled", False)
     monkeypatch.setattr(settings, "stripe_webhook_secret", "")
     monkeypatch.setattr(settings, "stripe_listing_fee_webhook_secret", "")
-    # Same for Veriff: tests that need it set fake keys (tests/test_identity_veriff.py).
-    # The env vars cover tests that build a fresh Settings() (which would
-    # otherwise read real keys from backend/.env).
-    monkeypatch.setattr(settings, "veriff_api_key", "")
-    monkeypatch.setattr(settings, "veriff_shared_secret", "")
-    # " " not "": on Windows an empty value unsets the variable (so .env would
-    # win); Settings strips it back to "" (config.py:_strip_secret).
-    monkeypatch.setenv("VERIFF_API_KEY", " ")
-    monkeypatch.setenv("VERIFF_SHARED_SECRET", " ")
     # Location lookups stay offline unless a test opts in (services/location.py).
     monkeypatch.setattr(settings, "google_maps_api_key", "")
     monkeypatch.setenv("GOOGLE_MAPS_API_KEY", " ")
@@ -71,9 +78,11 @@ def _isolate_from_real_provider_credentials(monkeypatch):
     monkeypatch.setattr(settings, "location_fallback_enabled", True)
     monkeypatch.setattr(settings, "location_fallback_providers", "mapbox,here")
     # External listing/search APIs (ZR-AI-SEARCH-001): never call them for real.
-    for key in ("rentcast_api_key", "domain_api_key", "brave_search_api_key", "parallel_api_key",
-                "tinyfish_api_key", "web_search_provider"):
+    monkeypatch.setattr(settings, "rentcast_monthly_request_cap", 0)  # tests must never write the usage file
+    for key in ("rentcast_api_key", "domain_api_key", "trademe_consumer_key", "trademe_consumer_secret"):
         monkeypatch.setattr(settings, key, "")
+    # A developer's .env may switch RentCast public cards on to try the site; the suite tests the code default (off).
+    monkeypatch.setattr(settings, "rentcast_public_external_cards_enabled", False)
 
 
 @pytest.fixture(autouse=True)
@@ -359,6 +368,10 @@ def external_activated(db_session: Session) -> None:
                 public_fetch_enabled=True, provider_outreach_enabled=True,
                 permitted_outreach_channels=["EMAIL", "PLATFORM_MESSAGE"],
                 direct_contact_release_enabled=True,
+                # ZR-EXT-OC-002: what a market must document before any outreach. Individuals stay allowed here
+                # so the older flows keep running; the contact-policy tests switch it off.
+                lawful_basis_note="Legitimate interest: B2B partnership invitation", privacy_notice_url="https://example.test/privacy",
+                sender_postal_address="1 Test Street, Test City", allow_individual_outreach=True,
             )
         )
     db_session.flush()
@@ -379,19 +392,18 @@ def _make_admin(db: Session, *, email: str = "admin@test.com", role: str = "admi
 
 
 def approve_identity_via_provider(db: Session, record):
-    """Verifies an identity the only way production can: a Veriff
-    "approved" decision applied to the attempt (services/identity/
-    service.py:apply_result). For tests that need a verified identity as
-    setup rather than testing the Veriff flow itself."""
+    """Verifies an identity the only way production can: a normalized PASS applied to the attempt
+    (services/identity/service.py:apply_result), which is what the face match produces. For tests that need a
+    verified identity as setup rather than testing the face match itself."""
     from app.services.identity import providers
     from app.services.identity import service as identity_service
 
     if record.session_state not in ("IN_PROGRESS", "PROCESSING", "ACTION_REQUIRED"):
         record.session_state = "PROCESSING"
-    record.provider_code = "veriff"
+    record.provider_code = "face_match"
     db.flush()
     return identity_service.apply_result(db, record, providers.NormalizedResult(
-        provider_code="veriff", normalized_outcome="PASS", provider_decision="approved",
+        provider_code="face_match", normalized_outcome="PASS", provider_decision="approved",
     ))
 
 
@@ -482,3 +494,14 @@ def stored_refs(db: Session, category: str) -> list[str]:
     from app.models.stored_file import StoredFile
 
     return list(db.scalars(select(StoredFile.storage_ref).where(StoredFile.category == category)))
+
+
+@pytest.fixture(autouse=True)
+def _demo_env_must_not_leak(monkeypatch) -> None:
+    """backend/.env may carry local demo switches (hand-entered RentCast rows, whole units on the website).
+    Tests assert the production defaults, so pin them here."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "rentcast_manual_mode", False)
+    monkeypatch.setattr(settings, "external_listing_cache_days", 0)  # the real database is never touched
+    monkeypatch.setattr(settings, "external_website_room_scope_only", True)

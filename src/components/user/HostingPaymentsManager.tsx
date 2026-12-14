@@ -1,35 +1,22 @@
 "use client";
 
+import { downloadCsv } from "@/lib/csv-download";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
-  ArrowDownToLine,
-  Building2,
   Calendar,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Copy,
   CreditCard,
   Download,
-  ExternalLink,
-  Eye,
-  FileText,
-  Filter,
-  HelpCircle,
   Lock,
-  Plus,
-  Receipt,
-  Repeat,
   Search,
-  ShieldAlert,
   ShieldCheck,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Loader } from "@/components/ui/Loader";
 import { Modal } from "@/components/ui/Modal";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
@@ -41,21 +28,21 @@ import {
   Property,
   RentalPaymentDiscrepancyReason,
 } from "@/lib/types";
-import { formatCurrency, formatDate, formatMoney } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
 import {
   confirmRentalPaymentReceipt,
   errorMessage,
   listHostedProperties,
   listMyRentalPaymentInstructions,
   listRecipientRentalPaymentObligations,
-  recordRentalPaymentReceiptAsRecipient,
   reportRentalPaymentDiscrepancyAsRecipient,
 } from "@/lib/user-api";
-import { rentalPaymentStatusLabel, rentalPaymentStatusTone } from "@/lib/status";
+import { rentalPaymentStatusLabel } from "@/lib/status";
 import { useUserSession } from "@/components/user/UserSessionContext";
 import { InstructionsManager } from "@/components/user/RecipientRentalPaymentsManager";
 import { paymentMethodDisplay } from "@/components/user/payment-methods/PaymentMethodFields";
 import { resolveBankFieldSchema } from "@/lib/bankFieldSchemas";
+import { PageTitle } from "@/components/app/ui";
 
 /** Format short due date like "Nov 1", "Nov 15", "Oct 15" */
 function formatShortDueDate(dateStr?: string | null): string {
@@ -150,12 +137,13 @@ export function HostingPaymentsManager() {
   // Derive Property name / Rental details for an obligation
   const getObligationPropertyInfo = useCallback(
     (o: RentalPaymentObligation) => {
-      // Live DB matching
+      // The API resolves the listing and room from the obligation's agreement / occupancy.
       const prop = properties.find((p) => p.id === o.occupancyId || p.id === o.agreementId);
-      const propName = prop
-        ? `${prop.address.split(",")[0] || prop.city} · Room #${o.occupancyId || 1}`
-        : o.payeeBasis
-        ? `${o.payeeBasis} · Room #${o.occupancyId || 1}`
+      const roomSuffix = o.roomId ? ` · Room #${o.roomId}` : "";
+      const propName = o.listingName
+        ? `${o.listingName}${roomSuffix}`
+        : o.contextLabel
+        ? o.contextLabel
         : `Rental #${o.occupancyId || o.id}`;
       const rentalCode = `Rental #ZR-R-${o.occupancyId || o.agreementId || o.id}`;
       const tenantName = o.tenantGuestId ? `Tenant #${o.tenantGuestId.replace("guest_", "")}` : "Tenant";
@@ -318,26 +306,18 @@ export function HostingPaymentsManager() {
     const rows = filteredObligations.map((o) => {
       const info = getObligationPropertyInfo(o);
       return [
-        `"${info.propertyName.replace(/"/g, '""')}"`,
-        `"${info.rentalCode.replace(/"/g, '""')}"`,
-        `"${o.displayLabel.replace(/"/g, '""')}"`,
-        `"${o.dueDate}"`,
+        info.propertyName,
+        info.rentalCode,
+        o.displayLabel,
+        o.dueDate,
         o.amount,
-        `"${o.currency || "INR"}"`,
-        `"${rentalPaymentStatusLabel[o.status] || o.status}"`,
-        `"${info.tenantName.replace(/"/g, '""')}"`,
+        o.currency || "INR",
+        rentalPaymentStatusLabel[o.status] || o.status,
+        info.tenantName,
       ];
     });
 
-    const csvContent =
-      "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `host_payment_records_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`host_payment_records_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
 
     showToast("Payment records exported successfully.", "success");
   }
@@ -390,12 +370,12 @@ export function HostingPaymentsManager() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
           {/* Strict requirement: Named "HOST WORKSPACE" in red, not renter */}
-          <div className="text-xs font-bold text-[#D80B0B] uppercase tracking-wider">
-            HOST WORKSPACE
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white tracking-tight mt-0.5">
-            Payments
-          </h1>
+          <PageTitle
+            eyebrow="HOST WORKSPACE"
+            eyebrowClassName="text-xs font-bold text-[#D80B0B] uppercase tracking-wider"
+            title="Payments"
+            className="text-3xl sm:text-4xl font-extrabold text-[#0C2B4E] dark:text-white tracking-tight mt-0.5"
+          />
           <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-3xl leading-relaxed">
             Track rent and deposits for your properties, manage tenant payment methods, review payment declarations, and confirm receipts.
           </p>

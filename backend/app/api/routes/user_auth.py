@@ -1,11 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import USER_COOKIE_NAME, get_current_user
 from app.core.config import settings
-from app.core.mailer import send_password_reset_email, send_welcome_email
+from app.core.mailer import send_password_reset_email, send_signup_email_confirmation_email, send_welcome_email
+from app.core.no_password import require_password
+from app.core.password_policy import require_strong
 from app.core.rate_limit import login_limiter
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, decode_access_token_claims, verify_password
 from app.crud import notification as notif_crud
 from app.crud.password_reset import create_reset_token, reset_password_with_token
 from app.crud.user import (
@@ -36,8 +39,15 @@ router = APIRouter(prefix="/api/users", tags=["user-auth"])
 GENERIC_FORGOT_PASSWORD_MESSAGE = "If an account exists for that email, a password reset link has been sent."
 
 
-def _set_user_cookie(response: Response, email: str) -> None:
-    token = create_access_token(subject=email, token_type="user")
+def session_remembered(token: str | None) -> bool:
+    """Whether the current session was signed in with "Remember me"."""
+    claims = decode_access_token_claims(token) if token else None
+    return bool(claims and claims.get("rem"))
+
+
+def _set_user_cookie(response: Response, email: str, remember: bool = False) -> None:
+    minutes = settings.user_remember_days * 24 * 60 if remember else settings.jwt_expire_minutes
+    token = create_access_token(subject=email, token_type="user", expire_minutes=minutes, remember=remember)
     response.set_cookie(
         key=USER_COOKIE_NAME,
         value=token,
@@ -48,8 +58,19 @@ def _set_user_cookie(response: Response, email: str) -> None:
         # None when Secure is also set, so fall back to Lax for local http dev.
         samesite="none" if settings.cookie_secure else "lax",
         domain=settings.cookie_domain or None,
-        max_age=settings.jwt_expire_minutes * 60,
+        max_age=minutes * 60,
         path="/",
+    )
+
+
+def send_email_confirmation(db: Session, user: UserAccount) -> None:
+    """Emails the confirm-your-email link (signup, and resend from settings)."""
+    from app.crud.user_settings import create_email_confirmation_token
+
+    raw = create_email_confirmation_token(db, user)
+    link = f"{settings.email_site_url}/account/confirm-email?token={raw}&signup=1"
+    send_signup_email_confirmation_email(
+        user.email, link, settings.email_confirm_token_expire_minutes // 60, user.full_name,
     )
 
 
@@ -58,6 +79,8 @@ def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
     """Register a new user account."""
     if get_user_by_email(db, payload.email):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+    # The server decides: the register form can be bypassed, and any password used to be accepted here (BUG-005).
+    require_strong(payload.password, email=payload.email, name=payload.full_name)
 
     try:
         user = create_user(db, payload.email, payload.password, payload.full_name, payload.phone)
@@ -69,6 +92,7 @@ def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
         )
         db.commit()
         send_welcome_email(user.email, user.full_name)
+        send_email_confirmation(db, user)
         return UserRegisterResponse(message="Registration successful", user_id=user.id)
     except ValueError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
@@ -81,12 +105,38 @@ def login_user(payload: UserLoginRequest, response: Response, db: Session = Depe
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many login attempts. Please wait a moment and try again.")
     user = authenticate_user(db, payload.email, payload.password)
     if not user:
+        existing = get_user_by_email(db, payload.email)
+        if existing is not None and existing.has_password is False:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "This account uses Google sign-in. Choose \"Continue with Google\", or use \"Forgot password\" to set a password.",
+            )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated")
 
-    _set_user_cookie(response, user.email)
+    _set_user_cookie(response, user.email, remember=payload.remember)
     return user
+
+
+class _StepUpBody(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/step-up")
+def step_up(
+    payload: _StepUpBody, response: Response,
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """Confirm the password again to get a fresh session (ZR-EXT-OC-002 SS9.2). Needed before a renter authorizes or
+    releases a disclosure; the same attempt limit as signing in applies."""
+    if not login_limiter.allow(f"step-up:{user.email.lower()}"):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Please wait a moment and try again.")
+    require_password(user, http_status=status.HTTP_400_BAD_REQUEST)
+    if authenticate_user(db, user.email, payload.password) is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That password is not correct")
+    _set_user_cookie(response, user.email)
+    return {"ok": True}
 
 
 @router.post("/logout")
@@ -119,30 +169,34 @@ def change_user_password(
     response: Response,
     user: UserAccount = Depends(get_current_user),
     db: Session = Depends(get_db),
+    zoiko_user_token: str | None = Cookie(default=None, alias=USER_COOKIE_NAME),
 ):
     """Change user password. Signs out every other session; this one gets a
     fresh cookie."""
+    require_password(user)
     if not verify_password(payload.current_password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
-    if len(payload.new_password) < 8:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters")
+    require_strong(payload.new_password, email=user.email, name=user.full_name)
     from app.crud.user_settings import revoke_sessions
 
     update_user_password(db, user, payload.new_password)
     revoke_sessions(db, user)
-    _set_user_cookie(response, user.email)
+    _set_user_cookie(response, user.email, remember=session_remembered(zoiko_user_token))
     return {"ok": True}
 
 
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
-def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+def forgot_password(payload: ForgotPasswordRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Requests a password reset. Always returns the same response, whether or not
     the email belongs to an account -- never reveals which."""
     user = get_user_by_email(db, payload.email)
     if user and user.is_active:
         raw_token = create_reset_token(db, user)
-        reset_link = f"{settings.frontend_url}/account/reset-password?token={raw_token}"
-        send_password_reset_email(user.email, reset_link, settings.password_reset_token_expire_minutes, user.full_name)
+        reset_link = f"{settings.email_site_url}/account/reset-password?token={raw_token}"
+        # Sent after the response: SMTP can be slow, and the reply is identical either way.
+        background.add_task(
+            send_password_reset_email, user.email, reset_link, settings.password_reset_token_expire_minutes, user.full_name,
+        )
     return ForgotPasswordResponse(message=GENERIC_FORGOT_PASSWORD_MESSAGE)
 
 
@@ -150,8 +204,7 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     """Consumes a reset token issued by /forgot-password. Every USER session issued
     before this call succeeds is invalidated -- see get_current_user."""
-    if len(payload.new_password) < 8:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be at least 8 characters")
+    require_strong(payload.new_password)
     if not reset_password_with_token(db, payload.token, payload.new_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This reset link is invalid or has expired")
     return ForgotPasswordResponse(message="Your password has been reset. You can now sign in.")

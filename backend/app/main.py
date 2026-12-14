@@ -23,7 +23,17 @@ from app.api.routes import (
     host_deposits,
     host_tenancy,
     user_account_settings,
+    external_release,
     external_search,
+    listing_invitations,
+    external_interests_admin,
+    external_interest,
+    source_events,
+    external_discovery_jobs,
+    source_reconcile,
+    provider_certifications,
+    user_oauth,
+    external_location,
     finance,
     guests,
     handoffs,
@@ -63,6 +73,8 @@ from app.api.routes import (
     user_identity,
     user_identity_flow,
     user_notifications,
+    user_push_devices,
+    user_saved_listings,
     user_payments,
     user_rentals,
     user_verification,
@@ -111,6 +123,11 @@ async def lifespan(_app: FastAPI):
 
         assert_protocol_invariants()  # ZR-AI-SEARCH-001 Appendix A
     task = asyncio.create_task(_scheduler_loop()) if settings.scheduler_enabled else None
+    # Fetch the free live exchange rates in the background now, so the first visitor already gets them
+    # (the Find a Room price filter; falls back to the built-in rates if every source is down).
+    from app.core.fx import usd_per_unit
+
+    usd_per_unit()
     try:
         yield
     finally:
@@ -160,7 +177,6 @@ app.include_router(auth.router)
 app.include_router(user_auth.router)
 app.include_router(user_identity.router)
 app.include_router(user_identity_flow.router)
-app.include_router(user_identity_flow.veriff_webhook_router)
 app.include_router(user_identity_flow.v1_router)
 app.include_router(user_payments.router)
 app.include_router(user_rentals.router)
@@ -203,7 +219,6 @@ app.include_router(property_location.admin_router)
 app.include_router(authority_verification.router)
 app.include_router(authority_verification.confirmation_router)
 app.include_router(authority_verification.admin_router)
-app.include_router(identity_verification.internal_router)
 app.include_router(room_passport.router)
 app.include_router(occupancy_classification.router)
 app.include_router(leasing.router)
@@ -226,6 +241,8 @@ app.include_router(user_chat.router)
 app.include_router(handoffs.router)
 app.include_router(feature_flags.router)
 app.include_router(user_notifications.router)
+app.include_router(user_push_devices.router)
+app.include_router(user_saved_listings.router)
 app.include_router(admin_notifications.router)
 app.include_router(user_contact.router)
 app.include_router(admin_contact.router)
@@ -233,6 +250,19 @@ app.include_router(verification.router)
 app.include_router(user_verification.router)
 app.include_router(external_search.router)
 app.include_router(external_search.admin_router)
+app.include_router(external_interest.public_router)
+app.include_router(external_interest.user_router)
+app.include_router(external_interests_admin.router)
+app.include_router(listing_invitations.public_router)
+app.include_router(listing_invitations.user_router)
+app.include_router(external_release.public_router)
+app.include_router(source_events.router)
+app.include_router(external_discovery_jobs.router)
+app.include_router(source_reconcile.router)
+app.include_router(provider_certifications.router)
+app.include_router(user_oauth.router)
+app.include_router(external_location.router)
+app.include_router(external_release.user_router)
 
 
 @app.get("/health")

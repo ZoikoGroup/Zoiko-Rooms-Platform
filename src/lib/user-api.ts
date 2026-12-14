@@ -2,6 +2,7 @@ import { ApiError, apiClientFetch } from "@/lib/api-client";
 import {
   RentalConversation,
   RentalMessage,
+  RenterThread,
   SupportTicket,
   SupportTicketInput,
   HostRentalRecord,
@@ -74,7 +75,6 @@ import {
   RentalPaymentReturnKind,
   RentalPaymentTimelinePage,
   RentalTransactionRecord,
-  RentalTransactionTimelineEntry,
   RenterVerificationStatus,
   Room,
   SimulatedPayment,
@@ -143,6 +143,25 @@ export function listPublicListings(filters: PublicListingFilters = {}): Promise<
   params.set("limit", String(filters.limit ?? 20));
   params.set("offset", String(filters.offset ?? 0));
   return apiClientFetch<PublicListingsPage>(`/api/public/listings?${params.toString()}`);
+}
+
+/** Every public listing, read page by page. The endpoint returns at most 100 per request, so a
+ *  single call silently drops everything after the first 100 rooms. Stops when the server says
+ *  there is no more, and at a sanity cap so a misbehaving server can't loop forever. */
+export async function listAllPublicListings(
+  filters: Omit<PublicListingFilters, "limit" | "offset"> = {},
+  maxListings = 2000,
+): Promise<PublicListingsPage> {
+  const pageSize = 100;
+  const items: PublicListingsPage["items"] = [];
+  let total = 0;
+  while (items.length < maxListings) {
+    const page = await listPublicListings({ ...filters, limit: pageSize, offset: items.length });
+    total = page.total;
+    items.push(...page.items);
+    if (!page.hasMore || page.items.length === 0) break;
+  }
+  return { items, limit: pageSize, offset: 0, total, hasMore: items.length < total };
 }
 
 /** Single-listing detail view -- same PUBLISHED-only visibility as the list endpoint. */
@@ -400,6 +419,8 @@ export function submitSubletRequest(
     authorityEvidenceRef?: string;
     arrangementType?: SubletArrangementType;
     proposedMonthlyRent?: number;
+    /** The new occupant's own deposit; 0 = none, omitted = same as the original tenancy's. */
+    proposedDepositAmount?: number;
     reason?: string;
     proposedStartDate?: string;
     proposedEndDate?: string;
@@ -435,13 +456,6 @@ export function listCoTenancies(): Promise<SubletRequest[]> {
 }
 
 /** The named co-tenant accepts (sends it to the host) or declines (closes it). */
-export function respondToCoTenancy(subletRequestId: number, accept: boolean): Promise<SubletRequest> {
-  return apiClientFetch<SubletRequest>(`/api/users/rentals/co-tenancies/${subletRequestId}/respond`, {
-    method: "POST",
-    body: JSON.stringify({ accept }),
-  });
-}
-
 /** The renter or the co-tenant ends a shared room. */
 export function endCoTenancy(subletRequestId: number, reason = ""): Promise<SubletRequest> {
   return apiClientFetch<SubletRequest>(`/api/users/rentals/co-tenancies/${subletRequestId}/end`, {
@@ -623,13 +637,17 @@ export function updateHostedProperty(propertyId: number, payload: HostedProperty
   });
 }
 
+export function archiveHostedProperty(propertyId: number): Promise<Property> {
+  return apiClientFetch<Property>(`/api/users/hosting/properties/${propertyId}/archive`, { method: "POST" });
+}
+
 export function listHostedRooms(propertyId: number): Promise<Room[]> {
   return apiClientFetch<Room[]>(`/api/users/hosting/properties/${propertyId}/rooms`);
 }
 
 export function createHostedRoom(
   propertyId: number,
-  payload: { size: number; hasEnsuite: boolean }
+  payload: { size: number; hasEnsuite: boolean; maxOccupants?: number }
 ): Promise<Room> {
   return apiClientFetch<Room>(`/api/users/hosting/properties/${propertyId}/rooms`, {
     method: "POST",
@@ -640,7 +658,7 @@ export function createHostedRoom(
 export function updateHostedRoom(
   propertyId: number,
   roomId: number,
-  payload: { size: number; hasEnsuite: boolean }
+  payload: { size: number; hasEnsuite: boolean; maxOccupants?: number }
 ): Promise<Room> {
   return apiClientFetch<Room>(`/api/users/hosting/properties/${propertyId}/rooms/${roomId}`, {
     method: "PUT",
@@ -746,6 +764,8 @@ export interface HostedListingInput {
   amenities: string[];
   images: string[];
   minStayNights: number;
+  /** First day the room can be moved into; null = available now. */
+  availableFrom?: string | null;
   roomId: number;
   contactName: string;
   contactPhone: string;
@@ -889,17 +909,50 @@ export function sendRenterApplicationMessage(applicationId: number, body: string
   });
 }
 
+// --- Renter <-> subtenant messages (one thread per sublet request) ------------
+
+/** Either side of a sublet; opening the thread marks the other side's messages read. */
+/** thread "host" = the co-tenant's (or permitted occupant's) private thread with the host. */
+export function listSubletMessages(subletRequestId: number, thread: "peer" | "host" = "peer"): Promise<RentalMessage[]> {
+  return apiClientFetch<RentalMessage[]>(`/api/users/rentals/sublet-requests/${subletRequestId}/messages?thread=${thread}`);
+}
+
+export function sendSubletMessage(subletRequestId: number, body: string, thread: "peer" | "host" = "peer"): Promise<RentalMessage> {
+  return apiClientFetch<RentalMessage>(`/api/users/rentals/sublet-requests/${subletRequestId}/messages?thread=${thread}`, {
+    method: "POST", body: JSON.stringify({ body }),
+  });
+}
+
+/** The host's side of that thread. */
+export function listHostedSubletMessages(subletRequestId: number): Promise<RentalMessage[]> {
+  return apiClientFetch<RentalMessage[]>(`/api/users/hosting/sublet-requests/${subletRequestId}/messages`);
+}
+
+export function sendHostedSubletMessage(subletRequestId: number, body: string): Promise<RentalMessage> {
+  return apiClientFetch<RentalMessage>(`/api/users/hosting/sublet-requests/${subletRequestId}/messages`, {
+    method: "POST", body: JSON.stringify({ body }),
+  });
+}
+
 export function listHostConversations(): Promise<RentalConversation[]> {
   return apiClientFetch<RentalConversation[]>("/api/users/hosting/conversations");
 }
 
 /** Opening a thread also marks the renter's messages in it as read. */
-export function listHostApplicationMessages(applicationId: number): Promise<RentalMessage[]> {
-  return apiClientFetch<RentalMessage[]>(`/api/users/hosting/applications/${applicationId}/messages`);
+/** The original renter and any subtenant on an application -- each has their own thread. */
+export function listHostRenterThreads(applicationId: number): Promise<RenterThread[]> {
+  return apiClientFetch<RenterThread[]>(`/api/users/hosting/applications/${applicationId}/renters`);
 }
 
-export function sendHostApplicationMessage(applicationId: number, body: string): Promise<RentalMessage> {
-  return apiClientFetch<RentalMessage>(`/api/users/hosting/applications/${applicationId}/messages`, {
+const guestQuery = (guestId?: string) => (guestId ? `?guestId=${encodeURIComponent(guestId)}` : "");
+
+/** guestId picks which renter's thread (defaults to the current occupant, else the applicant). */
+export function listHostApplicationMessages(applicationId: number, guestId?: string): Promise<RentalMessage[]> {
+  return apiClientFetch<RentalMessage[]>(`/api/users/hosting/applications/${applicationId}/messages${guestQuery(guestId)}`);
+}
+
+export function sendHostApplicationMessage(applicationId: number, body: string, guestId?: string): Promise<RentalMessage> {
+  return apiClientFetch<RentalMessage>(`/api/users/hosting/applications/${applicationId}/messages${guestQuery(guestId)}`, {
     method: "POST", body: JSON.stringify({ body }),
   });
 }
@@ -946,6 +999,11 @@ export function rejectHostedOfferCounter(offerId: number, counterId: number, not
     method: "POST",
     body: JSON.stringify({ note }),
   });
+}
+
+/** After a decline/expiry: reopen the offer as a draft for new terms. */
+export function reopenHostedOffer(offerId: number): Promise<Offer> {
+  return apiClientFetch<Offer>(`/api/users/hosting/offers/${offerId}/reopen`, { method: "POST" });
 }
 
 export function sendHostedOffer(offerId: number): Promise<Offer> {
@@ -1462,6 +1520,10 @@ function makeDisputeClient(basePath: string) {
     evidenceFileUrl(caseId: number, evidenceId: number): string {
       return `${API_URL}${basePath}/${caseId}/evidence/${evidenceId}/file`;
     },
+    /** The person who opened a resolved/closed dispute deletes it from their own view (no admin step). */
+    removeCase(caseId: number): Promise<void> {
+      return apiClientFetch<void>(`${basePath}/${caseId}/remove`, { method: "POST" });
+    },
     requestEvidenceDeletion(caseId: number, evidenceId: number): Promise<DisputeEvidenceRead> {
       return apiClientFetch<DisputeEvidenceRead>(`${basePath}/${caseId}/evidence/${evidenceId}/delete`, { method: "POST" });
     },
@@ -1703,6 +1765,11 @@ export function confirmEmailChange(token: string): Promise<UserProfile> {
   return apiClientFetch<UserProfile>("/api/users/email-change/confirm", { method: "POST", body: JSON.stringify({ token }) });
 }
 
+/** Sends a fresh confirm-your-email link (the one from signup); earlier links stop working. */
+export function resendEmailConfirmation(): Promise<{ emailVerified: boolean }> {
+  return apiClientFetch<{ emailVerified: boolean }>("/api/users/email-confirmation/resend", { method: "POST" });
+}
+
 export function signOutOtherSessions(): Promise<{ ok: boolean }> {
   return apiClientFetch<{ ok: boolean }>("/api/users/sessions/revoke-others", { method: "POST" });
 }
@@ -1717,6 +1784,18 @@ export function getAccountClosureCheck(): Promise<AccountClosureCheck> {
 
 export function closeAccount(password: string, reason: string): Promise<{ ok: boolean }> {
   return apiClientFetch<{ ok: boolean }>("/api/users/account/close", {
+    method: "POST",
+    body: JSON.stringify({ password, reason }),
+  });
+}
+
+/**
+ * Permanently erases the account's personal data (App Store / Google Play requirement).
+ * Records the law or other people depend on are kept without the person's name or contact
+ * details; `retained` lists them so the page can say so.
+ */
+export function deleteAccount(password: string, reason: string): Promise<{ ok: boolean; retained: string[] }> {
+  return apiClientFetch<{ ok: boolean; retained: string[] }>("/api/users/account/delete", {
     method: "POST",
     body: JSON.stringify({ password, reason }),
   });
@@ -1905,4 +1984,114 @@ export function sendHelpArticleFeedback(articleId: string, helpful: boolean): Pr
     method: "POST",
     body: JSON.stringify({ helpful }),
   });
+}
+
+/** A review the signed-in renter has written (GET /api/users/rentals/reviews). */
+export interface MyReview {
+  id: string;
+  listingId: string;
+  listingName: string;
+  rating: number;
+  comment: string;
+  date: string;
+}
+
+export function listMyReviews(): Promise<MyReview[]> {
+  return apiClientFetch<MyReview[]>("/api/users/rentals/reviews");
+}
+
+/** Allowed only for a listing the renter has had a tenancy at; one review per listing. */
+export function submitReview(payload: { listingId: string; rating: number; comment: string }): Promise<MyReview> {
+  return apiClientFetch<MyReview>("/api/users/rentals/reviews", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** A review shown publicly on a listing (reviewer name is already shortened to "First L."). */
+export interface PublicReview {
+  id: string;
+  guestName: string;
+  rating: number;
+  comment: string;
+  date: string;
+}
+
+export function listPublicListingReviews(listingId: string): Promise<PublicReview[]> {
+  return apiClientFetch<PublicReview[]>(`/api/public/listings/${encodeURIComponent(listingId)}/reviews`);
+}
+
+// --- Host sublet policy (Sublet Requests > Sublet policy settings) ---
+
+export interface HostSubletPolicy {
+  minNoticeEnabled: boolean;
+  minNoticeDays: number;
+}
+
+export function getHostSubletPolicy(): Promise<HostSubletPolicy> {
+  return apiClientFetch<HostSubletPolicy>("/api/users/hosting/sublet-policy");
+}
+
+export function saveHostSubletPolicy(policy: HostSubletPolicy): Promise<HostSubletPolicy> {
+  return apiClientFetch<HostSubletPolicy>("/api/users/hosting/sublet-policy", { method: "PUT", body: JSON.stringify(policy) });
+}
+
+// --- Indicative exchange rates (Find a Room price filter only) ---
+
+export interface ExchangeRates {
+  base: string;
+  /** US dollars one unit of each currency is worth -- indicative, never used for payments. */
+  usdPerUnit: Record<string, number>;
+  asOf: string | null;
+  indicative: boolean;
+}
+
+export function getExchangeRates(): Promise<ExchangeRates> {
+  return apiClientFetch<ExchangeRates>("/api/public/exchange-rates");
+}
+
+// --- Visitor currency (Find a Room price filter) ---
+
+export interface VisitorCurrency {
+  /** ISO currency the visitor most likely thinks in, or null when it couldn't be worked out. */
+  currency: string | null;
+  country: string | null;
+  source: "header" | "ip" | "browser" | null;
+}
+
+/** Detected from the visitor's location (not fixed to any currency). `region` is the browser's language
+ *  region and `tz` its time zone -- only used by the server when the IP can't say (e.g. local development). */
+export function getVisitorCurrency(region?: string, tz?: string): Promise<VisitorCurrency> {
+  const params = new URLSearchParams();
+  if (region && /^[A-Za-z]{2}$/.test(region)) params.set("region", region.toUpperCase());
+  if (tz && tz.length <= 64) params.set("tz", tz);
+  const query = params.toString();
+  return apiClientFetch<VisitorCurrency>(`/api/public/visitor-currency${query ? `?${query}` : ""}`);
+}
+
+// ------------------------------------------------------------ saved rooms (app "Saved" tab)
+
+export interface SavedListing {
+  listingId: string;
+  savedAt: string;
+  /** False once the room is no longer public; `listing` is then null. */
+  available: boolean;
+  listing: PublicListing | null;
+}
+
+export function listSavedListings(): Promise<SavedListing[]> {
+  return apiClientFetch<SavedListing[]>("/api/users/saved-listings");
+}
+
+/** Just the ids, for filled hearts on search results. */
+export function listSavedListingIds(): Promise<string[]> {
+  return apiClientFetch<string[]>("/api/users/saved-listings/ids");
+}
+
+export function saveListing(listingId: string): Promise<void> {
+  return apiClientFetch<void>(`/api/users/saved-listings/${encodeURIComponent(listingId)}`, { method: "PUT" });
+}
+
+export function unsaveListing(listingId: string): Promise<void> {
+  return apiClientFetch<void>(`/api/users/saved-listings/${encodeURIComponent(listingId)}`, { method: "DELETE" });
 }

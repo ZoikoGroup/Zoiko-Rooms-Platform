@@ -1,3 +1,4 @@
+import { unregisterPushToken } from "@/lib/app/push";
 import { clearDisplayPreferences } from "@/lib/display-preferences";
 import { apiClientFetch } from "@/lib/api-client";
 import { broadcastSessionChange } from "@/lib/session-guard";
@@ -13,10 +14,37 @@ import { UserProfile } from "@/lib/types";
  * backend picks the right one by cookie name.
  */
 
-export async function userLogin(email: string, password: string): Promise<UserProfile> {
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+/** Where "Continue with Google" sends the browser: the backend starts the sign-in with Google and, after Google sends the
+ *  person back, signs them in and returns them to `next` (the visitor's own search or an account page). */
+export function googleSignInUrl(next: string | null): string {
+  const query = next ? `?next=${encodeURIComponent(next)}` : "";
+  return `${API_URL}/api/users/oauth/google/start${query}`;
+}
+
+const GOOGLE_ERRORS: Record<string, string> = {
+  google_not_configured: "Sign in with Google is not set up yet. Please use your email and password.",
+  google_denied: "Google sign-in was cancelled. You can try again or use your email and password.",
+  email_not_verified: "Google has not verified that email address, so we could not sign you in with it. Please use your email and password.",
+  account_deactivated: "This account has been deactivated.",
+  state_missing: "That sign-in link has expired. Please try again.",
+  state_expired: "That sign-in link has expired. Please try again.",
+  state_mismatch: "That sign-in did not start here, so it was stopped. Please try again.",
+  google_unreachable: "We could not reach Google. Please try again in a moment.",
+};
+
+/** The plain message for a `?error=` code the backend puts on the login page after a failed Google sign-in. */
+export function googleErrorMessage(code: string | null): string {
+  if (!code) return "";
+  return GOOGLE_ERRORS[code] ?? "We could not sign you in with Google. Please try again or use your email and password.";
+}
+
+/** `remember` keeps the person signed in for 30 days instead of 24 hours. */
+export async function userLogin(email: string, password: string, remember = false): Promise<UserProfile> {
   const profile = await apiClientFetch<UserProfile>("/api/users/login", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, remember }),
   });
   // The zoiko_user_token cookie is shared by every tab in this browser, not
   // just this one -- tell any other open tab a different account just took it
@@ -38,6 +66,8 @@ export function userRegister(
 }
 
 export async function userLogout(): Promise<void> {
+  // Android app: stop this phone's push alerts for the account that is signing out.
+  await unregisterPushToken();
   await apiClientFetch("/api/users/logout", { method: "POST" });
   clearDisplayPreferences();
   broadcastSessionChange("user", null);

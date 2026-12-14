@@ -1,39 +1,29 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, useRef, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
   Clock,
   RotateCcw,
   DoorOpen,
   Download,
   Eye,
   FileText,
-  Filter,
-  Inbox,
-  Lock,
   Pause,
   PauseCircle,
   Pencil,
   PenLine,
   Plus,
-  PlusCircle,
   Search,
-  ShieldAlert,
   ShieldCheck,
-  Sparkles,
   X,
-  ExternalLink,
   MoreVertical,
   Bed,
-  Building2,
   Calendar,
-  CheckCircle2,
-  XCircle,
   Minus,
   ArrowRight,
   Receipt,
@@ -70,12 +60,10 @@ import { ListARoomWizard, submitOutcomeMessage } from "@/components/user/ListARo
 import { useUserSession } from "@/components/user/UserSessionContext";
 import { Field, Toast, inputClass, selectClass, useToast } from "@/components/user/ui";
 import { HostMoveInSteps } from "@/components/user/HostMoveInSteps";
-import {
-  ListingAgreementDetailsFields,
-  toAgreementDetailsForm,
-} from "@/components/user/ListingAgreementDetailsFields";
+import { toAgreementDetailsForm } from "@/components/user/ListingAgreementDetailsFields";
 import { ImageGalleryUploader } from "@/components/admin/ImageGalleryUploader";
-import { AmenitiesPicker } from "@/components/ui/AmenitiesPicker";
+import { ListingFilterFields, hasFurnishingAnswer } from "@/components/user/ListingFilterFields";
+import { roomTypeChoices } from "@/lib/room-types";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
 import { ListingFeeCheckout, StripeReturn } from "@/components/user/ListingFeeCheckout";
 import { PropertyVerificationWizard } from "@/components/user/PropertyVerificationWizard";
@@ -85,11 +73,7 @@ import {
   getPropertyVerificationForProperty,
   getPropertyVerificationForRoom,
 } from "@/lib/property-verification";
-import {
-  AuthorityState,
-  isAuthorityException,
-  listPropertyAuthority,
-} from "@/lib/authority-verification";
+import { AuthorityState, listPropertyAuthority } from "@/lib/authority-verification";
 
 const MAX_LISTING_IMAGES = 10;
 const SUPPORTED_CURRENCIES = ["INR", "GBP", "USD", "EUR", "CAD", "AUD", "AED", "SGD", "NZD"];
@@ -120,6 +104,7 @@ interface ListingFormState {
   bathrooms: string;
   size: string;
   minStayNights: string;
+  availableFrom: string;
   description: string;
   amenities: string[];
   images: string[];
@@ -149,6 +134,7 @@ function toFormState(listing: HostedListing): ListingFormState {
     bathrooms: String(listing.bathrooms),
     size: String(listing.size),
     minStayNights: String(listing.minStayNights),
+    availableFrom: listing.availableFrom ?? "",
     description: listing.description,
     amenities: listing.amenities,
     images: listing.images,
@@ -215,24 +201,58 @@ export function HostingListingsManager() {
   const [drawerTab, setDrawerTab] = useState<
     "overview" | "content" | "availability" | "verification" | "applications" | "activity"
   >("overview");
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
-  // Three-dots menu open state
-  const [openMenuListingId, setOpenMenuListingId] = useState<string | null>(null);
-  const menuContainerRef = useRef<HTMLDivElement>(null);
+  // Lock body scroll and handle Escape key when drawer is open
+  useEffect(() => {
+    if (!selectedListingForDrawer) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedListingForDrawer(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [selectedListingForDrawer]);
+
+  // Portal-based Three-dots menu state
+  const [menuAnchor, setMenuAnchor] = useState<{
+    key: string;
+    listing: any;
+    rect: DOMRect;
+  } | null>(null);
+  const portalMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(event.target as Node)) {
-        setOpenMenuListingId(null);
+    if (!menuAnchor) return;
+
+    function handleClickOutside(event: MouseEvent | TouchEvent) {
+      const target = event.target as Node;
+      if (portalMenuRef.current && !portalMenuRef.current.contains(target)) {
+        setMenuAnchor(null);
       }
     }
-    if (openMenuListingId) {
-      document.addEventListener("mousedown", handleClickOutside);
+
+    function handleScrollOrResize() {
+      setMenuAnchor(null);
     }
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("touchstart", handleClickOutside);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("touchstart", handleClickOutside);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
     };
-  }, [openMenuListingId]);
+  }, [menuAnchor]);
 
   // Handle Stripe return checkout session
   useEffect(() => {
@@ -971,6 +991,10 @@ export function HostingListingsManager() {
       setError("Enter a nightly price greater than zero.");
       return;
     }
+    if (!hasFurnishingAnswer(form.amenities)) {
+      setError("Choose Furnished, Part Furnished or Unfurnished so renters can find the room.");
+      return;
+    }
 
     const payload: HostedListingInput = {
       name: form.name.trim(),
@@ -987,6 +1011,7 @@ export function HostingListingsManager() {
       amenities: form.amenities,
       images: form.images,
       minStayNights: Math.round(minStay),
+      availableFrom: form.availableFrom || null,
       roomId,
       contactName: form.contactName.trim(),
       contactPhone: form.contactPhone.trim(),
@@ -1238,19 +1263,200 @@ export function HostingListingsManager() {
     );
   }
 
+  // Render Three Dots Button (Portal-anchored, shared for Desktop & Mobile)
+  function renderThreeDotsButton(
+    l: (typeof mappedListings)[0],
+    isMobile = false
+  ) {
+    if (l.actionLabel === "View Review") return null;
+
+    const menuKey = isMobile ? `m-${l.id}` : String(l.id);
+
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (menuAnchor?.key === menuKey) {
+            setMenuAnchor(null);
+          } else {
+            const btnRect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setMenuAnchor({
+              key: menuKey,
+              listing: l,
+              rect: btnRect,
+            });
+          }
+        }}
+        className={
+          isMobile
+            ? "size-10 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer flex items-center justify-center shrink-0 shadow-2xs"
+            : "size-9 rounded-full flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+        }
+        aria-label="More actions"
+      >
+        <MoreVertical className="size-4" />
+      </button>
+    );
+  }
+
+  // Render Portal Dropdown Menu attached to document.body
+  // Completely immune to parent overflow-hidden or overflow-x-auto clipping
+  function renderPortalMenu() {
+    if (typeof window === "undefined" || !menuAnchor) return null;
+
+    const { listing: l, rect } = menuAnchor;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const menuHeightEstimate = 220;
+    const openUpward = spaceBelow < menuHeightEstimate && spaceAbove > spaceBelow;
+    const rightOffset = Math.max(12, window.innerWidth - rect.right);
+
+    const style: React.CSSProperties = {
+      position: "fixed",
+      right: `${rightOffset}px`,
+      zIndex: 9999,
+      ...(openUpward
+        ? { bottom: `${window.innerHeight - rect.top + 6}px` }
+        : { top: `${rect.bottom + 6}px` }),
+    };
+
+    return createPortal(
+      <div
+        ref={portalMenuRef}
+        onClick={(e) => e.stopPropagation()}
+        style={style}
+        className="w-48 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl py-1.5 animate-in fade-in zoom-in-95 duration-100"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setMenuAnchor(null);
+            setForm(toFormState(l.rawListing));
+          }}
+          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+        >
+          <Pencil className="size-3.5 text-slate-400" />
+          <span>Edit Listing</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMenuAnchor(null);
+            router.push("/account/host/applications");
+          }}
+          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+        >
+          <FileText className="size-3.5 text-slate-400" />
+          <span>View Applications</span>
+        </button>
+
+        {l.rawListing.state === "APPROVED" && (
+          <button
+            type="button"
+            onClick={() => {
+              setMenuAnchor(null);
+              setPayingFeeListingId(l.id);
+            }}
+            className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+          >
+            <Receipt className="size-3.5 text-slate-400" />
+            <span>Pay Listing Fee</span>
+          </button>
+        )}
+
+        {/* View Public Listing commented out as requested
+        {l.listingStatus === "LIVE" && (
+          <Link
+            href={`/listings/${l.id}`}
+            target="_blank"
+            onClick={() => setMenuAnchor(null)}
+            className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+          >
+            <ExternalLink className="size-3.5 text-slate-400" />
+            <span>View Public Listing</span>
+          </Link>
+        )}
+        */}
+
+        {l.listingStatus === "LIVE" && (
+          <button
+            type="button"
+            onClick={async () => {
+              setMenuAnchor(null);
+              try {
+                await pauseHostedListing(l.id);
+                showToast(`Listing #${l.id} paused.`);
+                load();
+              } catch (err) {
+                showToast(errorMessage(err, "Could not pause listing"), "error");
+              }
+            }}
+            className="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+          >
+            <Pause className="size-3.5 text-slate-400" />
+            <span>Pause Listing</span>
+          </button>
+        )}
+
+        {l.rawListing.state === "PAUSED" && (
+          <button
+            type="button"
+            onClick={async () => {
+              setMenuAnchor(null);
+              try {
+                await resumeHostedListing(l.id);
+                showToast(`Listing #${l.id} is live again.`);
+                load();
+              } catch (err) {
+                showToast(errorMessage(err, "Could not resume listing"), "error");
+              }
+            }}
+            className="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+          >
+            <Eye className="size-3.5 text-slate-400" />
+            <span>Resume Listing</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={async () => {
+            setMenuAnchor(null);
+            try {
+              await archiveHostedListing(l.id);
+              showToast(`Listing #${l.id} archived.`);
+              load();
+            } catch (err) {
+              showToast(errorMessage(err, "Could not archive listing"), "error");
+            }
+          }}
+          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#B42318] hover:bg-red-50 dark:hover:bg-red-950/20 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 mt-1 cursor-pointer"
+        >
+          <Minus className="size-3.5 text-[#B42318]" />
+          <span>Archive</span>
+        </button>
+      </div>,
+      document.body
+    );
+  }
+
   if (loading) {
     return <Loader label="Loading listings..." />;
   }
 
   return (
     <div className="w-full space-y-5 font-sans">
+      {renderPortalMenu()}
       {/* 1. Page Header Section matching Figma Frame */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
         <div className="space-y-1.5">
-          <p className="text-[11px] font-bold text-[#D80B0B] uppercase tracking-widest font-heading">
+          {/* In the app this sits inside the "Manage listings" screen, which has the title. */}
+          <p className="zr-desktop-only text-[11px] font-bold text-[#D80B0B] uppercase tracking-widest font-heading">
             Host workspace
           </p>
-          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0E2F73] dark:text-white leading-tight font-heading">
+          <h1 className="zr-desktop-only text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0E2F73] dark:text-white leading-tight font-heading">
             My Listings
           </h1>
           <p className="text-xs sm:text-sm md:text-base text-slate-500 dark:text-slate-400 font-normal max-w-3xl">
@@ -1285,24 +1491,24 @@ export function HostingListingsManager() {
           type="button"
           onClick={() => setStatusFilter((prev) => (prev === "LIVE" ? "ALL_ACTIVE" : "LIVE"))}
           aria-pressed={statusFilter === "LIVE"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "LIVE"
               ? "border-[#0E2F73] dark:border-sky-400 bg-[#F5F8FE] dark:bg-slate-800"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#E7F8EF] flex items-center justify-center text-[#05603A] font-extrabold text-2xl font-heading shrink-0">
               {metrics.live}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 Live
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Published now</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">Published now</p>
             </div>
           </div>
-          <Eye className="size-4 text-[#05603A] shrink-0 opacity-80 mt-0.5" />
+          <Eye className="absolute right-3.5 top-3.5 size-4 text-[#05603A] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
 
         {/* Card 2: In Progress */}
@@ -1312,26 +1518,26 @@ export function HostingListingsManager() {
             setStatusFilter((prev) => (prev === "IN_PROGRESS" ? "ALL_ACTIVE" : "IN_PROGRESS"))
           }
           aria-pressed={statusFilter === "IN_PROGRESS"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "IN_PROGRESS"
               ? "border-[#0E2F73] dark:border-sky-400 bg-[#F5F8FE] dark:bg-slate-800"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#EEF3FF] flex items-center justify-center text-[#1D3F8F] font-extrabold text-2xl font-heading shrink-0">
               {metrics.inProgress}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 In Progress
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">
                 Review, fee or fixes
               </p>
             </div>
           </div>
-          <PenLine className="size-4 text-[#1D3F8F] shrink-0 opacity-80 mt-0.5" />
+          <PenLine className="absolute right-3.5 top-3.5 size-4 text-[#1D3F8F] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
 
         {/* Card 3: Paused */}
@@ -1339,26 +1545,26 @@ export function HostingListingsManager() {
           type="button"
           onClick={() => setStatusFilter((prev) => (prev === "PAUSED" ? "ALL_ACTIVE" : "PAUSED"))}
           aria-pressed={statusFilter === "PAUSED"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "PAUSED"
               ? "border-[#0E2F73] dark:border-sky-400 bg-[#F5F8FE] dark:bg-slate-800"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#F0F2F6] flex items-center justify-center text-[#344054] font-extrabold text-2xl font-heading shrink-0">
               {metrics.paused}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 Paused
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">
                 Not publicly visible
               </p>
             </div>
           </div>
-          <PauseCircle className="size-4 text-[#344054] shrink-0 opacity-80 mt-0.5" />
+          <PauseCircle className="absolute right-3.5 top-3.5 size-4 text-[#344054] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
 
         {/* Card 4: Action Required */}
@@ -1368,26 +1574,26 @@ export function HostingListingsManager() {
             setStatusFilter((prev) => (prev === "ACTION_REQUIRED" ? "ALL_ACTIVE" : "ACTION_REQUIRED"))
           }
           aria-pressed={statusFilter === "ACTION_REQUIRED"}
-          className={`text-left rounded-3xl border-2 p-4 sm:p-5 flex items-start justify-between transition cursor-pointer shadow-2xs ${
+          className={`text-left rounded-3xl border-2 relative p-4 sm:p-5 sm:flex sm:items-start sm:justify-between transition cursor-pointer shadow-2xs ${
             statusFilter === "ACTION_REQUIRED"
               ? "border-[#B42318] dark:border-red-400 bg-[#FFF7F7] dark:bg-red-950/20"
               : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3.5 min-w-0 sm:pr-0 pr-5">
             <div className="size-12 rounded-2xl bg-[#FDECEC] flex items-center justify-center text-[#B42318] font-extrabold text-2xl font-heading shrink-0">
               {metrics.actionRequired}
             </div>
             <div className="space-y-0.5 min-w-0">
-              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading truncate">
+              <p className="text-base font-extrabold text-[#0E2F73] dark:text-white font-heading leading-tight sm:truncate">
                 Action Required
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug sm:truncate">
                 Publication blocked
               </p>
             </div>
           </div>
-          <AlertTriangle className="size-4 text-[#B42318] shrink-0 opacity-80 mt-0.5" />
+          <AlertTriangle className="absolute right-3.5 top-3.5 size-4 text-[#B42318] shrink-0 opacity-80 sm:static sm:mt-0.5" />
         </button>
       </div>
 
@@ -1734,8 +1940,11 @@ export function HostingListingsManager() {
                   </div>
                 </div>
 
-                {/* 4. Action Button (Full width on mobile) */}
-                <div className="pt-1">{renderActionButton(l, true)}</div>
+                {/* 4. Action Button & Three Dots Menu (Mobile) */}
+                <div className="pt-1 flex items-center gap-2">
+                  <div className="flex-1 min-w-0">{renderActionButton(l, true)}</div>
+                  {renderThreeDotsButton(l, true)}
+                </div>
               </div>
             ))}
           </div>
@@ -1753,8 +1962,8 @@ export function HostingListingsManager() {
             </div>
 
             {/* Listing Rows */}
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 min-w-[1020px]">
-              {filteredListings.map((l) => (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 min-w-[1020px] min-h-[220px]">
+              {filteredListings.map((l, index) => (
                 <div
                   key={l.id}
                   onClick={() => {
@@ -1845,139 +2054,7 @@ export function HostingListingsManager() {
                   {/* 6. Action Button & Three dots */}
                   <div className="flex-1 flex items-center justify-end gap-2 relative">
                     {renderActionButton(l, false)}
-
-                    {/* Three-dots menu trigger (hidden for listings under review) */}
-                    {l.actionLabel !== "View Review" && (
-                      <div className="relative" ref={openMenuListingId === l.id ? menuContainerRef : null}>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenMenuListingId((prev) => (prev === l.id ? null : l.id));
-                        }}
-                        className="size-9 rounded-full flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-900 transition cursor-pointer"
-                        aria-label="More actions"
-                      >
-                        <MoreVertical className="size-4" />
-                      </button>
-
-                      {/* Dropdown Menu */}
-                      {openMenuListingId === l.id && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="absolute right-0 top-10 z-30 w-48 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl py-1.5 animate-in fade-in zoom-in-95 duration-100"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuListingId(null);
-                              setForm(toFormState(l.rawListing));
-                            }}
-                            className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                          >
-                            <Pencil className="size-3.5 text-slate-400" />
-                            <span>Edit Listing</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuListingId(null);
-                              router.push("/account/host/applications");
-                            }}
-                            className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                          >
-                            <FileText className="size-3.5 text-slate-400" />
-                            <span>View Applications</span>
-                          </button>
-
-                          {l.rawListing.state === "APPROVED" && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuListingId(null);
-                                setPayingFeeListingId(l.id);
-                              }}
-                              className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                            >
-                              <Receipt className="size-3.5 text-slate-400" />
-                              <span>Pay Listing Fee</span>
-                            </button>
-                          )}
-
-                          {l.listingStatus === "LIVE" && (
-                            <Link
-                              href={`/listings/${l.id}`}
-                              target="_blank"
-                              onClick={() => setOpenMenuListingId(null)}
-                              className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#0E2F73] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
-                            >
-                              <ExternalLink className="size-3.5 text-slate-400" />
-                              <span>View Public Listing</span>
-                            </Link>
-                          )}
-
-                          {l.listingStatus === "LIVE" && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                setOpenMenuListingId(null);
-                                try {
-                                  await pauseHostedListing(l.id);
-                                  showToast(`Listing #${l.id} paused.`);
-                                  load();
-                                } catch (err) {
-                                  showToast(errorMessage(err, "Could not pause listing"), "error");
-                                }
-                              }}
-                              className="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
-                            >
-                              <Pause className="size-3.5 text-slate-400" />
-                              <span>Pause Listing</span>
-                            </button>
-                          )}
-
-                          {l.rawListing.state === "PAUSED" && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                setOpenMenuListingId(null);
-                                try {
-                                  await resumeHostedListing(l.id);
-                                  showToast(`Listing #${l.id} is live again.`);
-                                  load();
-                                } catch (err) {
-                                  showToast(errorMessage(err, "Could not resume listing"), "error");
-                                }
-                              }}
-                              className="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
-                            >
-                              <Eye className="size-3.5 text-slate-400" />
-                              <span>Resume Listing</span>
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setOpenMenuListingId(null);
-                              try {
-                                await archiveHostedListing(l.id);
-                                showToast(`Listing #${l.id} archived.`);
-                                load();
-                              } catch (err) {
-                                showToast(errorMessage(err, "Could not archive listing"), "error");
-                              }
-                            }}
-                            className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#B42318] hover:bg-red-50 dark:hover:bg-red-950/20 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 mt-1 cursor-pointer"
-                          >
-                            <Minus className="size-3.5 text-[#B42318]" />
-                            <span>Archive</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                    {renderThreeDotsButton(l, false)}
                   </div>
                 </div>
               ))}
@@ -1993,8 +2070,8 @@ export function HostingListingsManager() {
         </p>
       </div>
 
-      {/* 7. Slide-out Inspection Drawer matching zoiko-rooms-my-listings.html exactly */}
-      {selectedListingForDrawer && (
+      {/* 7. Slide-out Inspection Drawer matching zoiko-rooms-my-listings.html exactly (Portaled to document.body to avoid parent CSS transform clipping and position-fixed displacement) */}
+      {mounted && selectedListingForDrawer && createPortal(
         <div className="fixed inset-0 z-50 flex justify-end">
           {/* Backdrop Scrim */}
           <div
@@ -2475,6 +2552,7 @@ export function HostingListingsManager() {
                   </button>
                 )}
 
+              {/* View Public Listing commented out as requested
               {selectedListingForDrawer.listingStatus === "LIVE" && (
                 <Link
                   href={`/listings/${selectedListingForDrawer.id}`}
@@ -2485,6 +2563,7 @@ export function HostingListingsManager() {
                   <span>View Public Listing</span>
                 </Link>
               )}
+              */}
 
               <button
                 type="button"
@@ -2499,7 +2578,8 @@ export function HostingListingsManager() {
               </button>
             </div>
           </aside>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 8. Modals: Edit Listing */}
@@ -2536,6 +2616,20 @@ export function HostingListingsManager() {
             </Field>
           </div>
 
+          <Field label="Room type">
+            <select
+              value={form?.roomType ?? "Private room"}
+              onChange={(e) => setForm((f) => (f ? { ...f, roomType: e.target.value } : f))}
+              className={selectClass}
+            >
+              {roomTypeChoices(form?.roomType ?? "Private room").map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
+            </select>
+          </Field>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Field label="Nightly rate">
               <input
@@ -2563,6 +2657,15 @@ export function HostingListingsManager() {
                 type="number"
                 value={form?.minStayNights ?? "30"}
                 onChange={(e) => setForm((f) => (f ? { ...f, minStayNights: e.target.value } : f))}
+                className={inputClass}
+              />
+            </Field>
+            <Field label="Available from (optional)">
+              <input
+                type="date"
+                min={new Date().toISOString().slice(0, 10)}
+                value={form?.availableFrom ?? ""}
+                onChange={(e) => setForm((f) => (f ? { ...f, availableFrom: e.target.value } : f))}
                 className={inputClass}
               />
             </Field>
@@ -2595,12 +2698,14 @@ export function HostingListingsManager() {
             />
           </Field>
 
-          <Field label="Amenities">
-            <AmenitiesPicker
-              value={form?.amenities ?? []}
-              onChange={(amenities) => setForm((f) => (f ? { ...f, amenities } : f))}
-            />
-          </Field>
+          <ListingFilterFields
+            amenities={form?.amenities ?? []}
+            onChange={(amenities) => setForm((f) => (f ? { ...f, amenities } : f))}
+            bathroom={(() => {
+              const chosen = roomById.get(Number(form?.roomId));
+              return chosen ? (chosen.hasEnsuite ? "Private" : "Shared") : null;
+            })()}
+          />
 
           {error && (
             <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 ring-1 ring-red-200">

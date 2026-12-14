@@ -57,6 +57,26 @@ def _map_db_row(row: SourceRightRegistry) -> dict[str, Any]:
         "contact_extraction_permitted": bool(row.contact_extraction_permitted),
         "cache_ttl_seconds": int(row.cache_ttl_seconds or 0),
         "notes": None,
+        # ZR-EXT-API-001 licence evidence. Read by source_licence.evaluate_use;
+        # adding keys here does not change any existing allow/deny decision.
+        "kill_switch": bool(row.kill_switch),
+        "licence_id": row.licence_id,
+        "licence_effective_from": row.licence_effective_from,
+        "licence_expires_at": row.licence_expires_at,
+        "contract_ref": row.contract_ref,
+        "allow_query": row.allow_query,
+        "allow_cache": row.allow_cache,
+        "allow_resyndication": row.allow_resyndication,
+        "allow_ai_processing": row.allow_ai_processing,
+        "includes_room_unit_records": row.includes_room_unit_records,
+        "retention_days": row.retention_days,
+        "max_acceptable_age_seconds": row.max_acceptable_age_seconds,
+        "geography_limit": list(row.geography_limit or []),
+        "backlink_requirement": row.backlink_requirement,
+        "adapter_kind": row.adapter_kind,
+        "webhook_secret_env": row.webhook_secret_env,
+        "live_verified_at": row.live_verified_at,
+        "outreach_permitted": bool(row.outreach_permitted),
         "is_active": row.status == "ACTIVE"
         and bool(row.legal_approved)
         and bool(row.security_approved)

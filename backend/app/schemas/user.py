@@ -6,6 +6,8 @@ from app.schemas.common import CamelModel
 class UserLoginRequest(CamelModel):
     email: str
     password: str
+    # "Remember me for 30 days" -- off unless the sign-in page asks for it.
+    remember: bool = False
 
 
 class UserRegisterRequest(CamelModel):
@@ -31,6 +33,8 @@ class UserRead(CamelModel):
     created_at: datetime
     has_avatar: bool = False
     avatar_updated_at: datetime | None = None
+    # False for an account made through Google sign-in until the person sets a password.
+    has_password: bool = True
 
 
 class UserPasswordChangeRequest(CamelModel):

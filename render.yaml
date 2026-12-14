@@ -5,7 +5,7 @@ services:
     region: oregon
     plan: free
     rootDir: backend
-    buildCommand: "pip install -r requirements.txt && alembic upgrade head"
+    buildCommand: "pip install -r requirements.txt && (python update_geoip.py || true) && (python download_face_models.py || true) && alembic upgrade head"
     startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
     envVars:
       - key: PYTHON_VERSION
@@ -42,9 +42,13 @@ services:
         value: secure_uploads/identity
       - key: IDENTITY_DOCUMENT_MAX_SIZE_MB
         value: "10"
-      # Set to the deployed Vercel frontend URL (used in password-reset email links).
+      # The deployed frontend address (Stripe Checkout and Veriff send people back here). Not used for emails.
       - key: FRONTEND_URL
         sync: false
+      # The public site address written into every button/link in emails (confirm email,
+      # reset password, "choose your path"). Emails always use the live site; only a public https value here overrides it.
+      - key: PUBLIC_SITE_URL
+        value: https://app.zoikorooms.com
       - key: PASSWORD_RESET_TOKEN_EXPIRE_MINUTES
         value: "30"
       # Stripe -- currently TEST mode (sk_test_ key, test-mode webhook secrets).
@@ -68,28 +72,42 @@ services:
         value: https://app.zoikorooms.com/account/host/payments
       - key: STRIPE_CONNECT_RETURN_URL
         value: https://app.zoikorooms.com/account/host/payments
+      # Sign in with Google (OAuth "Web application" client). Register this redirect URI with Google:
+      #   <PUBLIC_API_URL>/api/users/oauth/google/callback
+      # Both empty = the "Continue with Google" button reports that sign-in is not set up.
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
       - key: LLM_PROVIDER
         value: groq
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
-      # "file" writes mail to a local outbox instead of sending -- fine to start,
-      # switch to "smtp" and fill in SMTP_* below once real email is needed.
+      # Production must send real email (signup confirmation, password reset,
+      # alerts...). "file" only writes to the server's disk, and the backend now
+      # refuses to boot in production unless this is "smtp" with SMTP_* set.
       - key: EMAIL_PROVIDER
-        value: file
+        value: smtp
+      # GoDaddy only accepts a From address the SMTP login is allowed to send
+      # as. Keep this matching SMTP_USERNAME (or an alias of that mailbox).
       - key: EMAIL_FROM
         value: "Zoiko Rooms <no-reply@zoikorooms.com>"
+      # Secrets: set in the Render dashboard, never in this file.
       - key: SMTP_HOST
         sync: false
-      - key: SMTP_PORT
-        value: "587"
       - key: SMTP_USERNAME
         sync: false
       - key: SMTP_PASSWORD
         sync: false
-      - key: SMTP_USE_TLS
+      # GoDaddy (smtpout.secureserver.net): implicit SSL on 465, not STARTTLS on 587.
+      - key: SMTP_PORT
+        value: "465"
+      - key: SMTP_USE_SSL
         value: "true"
+      - key: SMTP_USE_TLS
+        value: "false"
 
   # ZR-ENG-CLR-001 Section 1, Rule 7/Section 13: scheduled safety-net sweep
   # for the two lazy expiry clocks (24h accepted-booking confirmation window,
