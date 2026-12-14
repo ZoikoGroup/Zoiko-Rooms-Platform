@@ -1207,6 +1207,33 @@ def stream_assistant_reply(
     messages: list[dict] = [{"role": "system", "content": system_prompt}, *history]
     collected_blocks: list[dict] = []
 
+    # Ground the answer up front, as the public assistant does, instead of relying on the model to
+    # decide to call search_knowledge (it often skipped it and said the knowledge base had nothing).
+    if is_user and _latest_user_text(history):
+        try:
+            kb_hits = retrieve(
+                db,
+                _latest_user_text(history),
+                market="GLOBAL",
+                access_classes=allowed_access_classes(actor),
+                max_results=4,
+            )
+        except Exception:  # noqa: BLE001 - retrieval trouble must not break the chat
+            logger.exception("chatbot: knowledge pre-retrieval failed")
+            kb_hits = []
+        if kb_hits:
+            messages.insert(
+                1,
+                {
+                    "role": "system",
+                    "content": (
+                        "Approved Zoiko Rooms knowledge that may answer the user's latest question. Use it for "
+                        "definitions and how-things-work; it is not live account or transaction state. If it does "
+                        "not actually answer the question, ignore it.\n\n" + hits_to_text(kb_hits)
+                    ),
+                },
+            )
+
     # Deterministic guardrail context derived from the incoming user turn.
     user_text = _latest_user_text(history)
     risk = classify_risk(user_text)
