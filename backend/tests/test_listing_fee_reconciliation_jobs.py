@@ -15,8 +15,12 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.crud import listing as listing_crud
 from app.crud import listing_fee as lf_crud
-from app.models.listing_fee import ListingFeeProviderEvent, ListingFeeRefund
+from app.crud import listing_fee_controls as controls
+from app.models.listing import Listing
+from app.models.notification import Notification
+from app.models.listing_fee import ListingFeePolicy, ListingFeeProviderEvent, ListingFeeRefund
 from app.schemas.listing_fee import ListingFeeRefundCreate
 from app.services import stripe_client
 from tests.conftest import _make_admin
@@ -99,6 +103,100 @@ class TestWebhookRetry:
         lf_crud.ingest_stripe_webhook_event(db, event)  # Stripe's retry
         assert len(calls) == 2  # the publish step ran again
         assert db.query(ListingFeeProviderEvent).filter_by(provider_event_id="evt_retry").first() is not None
+
+
+class TestPublishRecovery:
+    def test_a_refused_publish_is_retried_later_and_told_once(self, db: Session, monkeypatch):
+        payment = _succeeded_payment(db, session_id="cs_recover", intent_id="pi_recover")
+        listing = db.get(Listing, payment.listing_id)
+        listing.state = "APPROVED"
+        db.commit()
+
+        def refuse(_db, _listing, _admin):
+            raise HTTPException(409, "Listing authority has expired")
+
+        monkeypatch.setattr(listing_crud, "publish_listing", refuse)
+        monkeypatch.setattr(lf_crud, "listing_fee_checkout_blockers", lambda *_a: [])
+        assert lf_crud.publish_paid_listings(db) == 0
+        assert lf_crud.publish_paid_listings(db) == 0
+        told = db.query(Notification).filter_by(notification_type="listing_fee.publish_blocked").filter(Notification.recipient_user_id.is_not(None))
+        assert told.count() <= 1
+
+        def allow(_db, _listing, _admin):
+            _listing.state = "PUBLISHED"
+            _db.commit()
+
+        monkeypatch.setattr(listing_crud, "publish_listing", allow)
+        monkeypatch.setattr(listing_crud, "notify_listing_auto_published", lambda *_a: None)
+        assert lf_crud.publish_paid_listings(db) == 1
+        assert lf_crud.publish_paid_listings(db) == 0
+
+
+class TestListingPeriodAndRecovery:
+    def test_the_period_starts_at_publication_and_expiry_takes_the_listing_down(self, db: Session):
+        payment = _succeeded_payment(db, session_id="cs_period", intent_id="pi_period")
+        payment.quote.policy_snapshot = {**payment.quote.policy_snapshot, "duration_days": 60}
+        listing = db.get(Listing, payment.listing_id)
+        listing.state = "PUBLISHED"
+        payment.service_started_at = payment.expires_at = None
+        lf_crud.start_listing_period(db, listing)
+        db.commit()
+        assert payment.expires_at - payment.service_started_at == timedelta(days=60)
+        assert lf_crud.expire_listing_periods(db) == 0
+
+        payment.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+        assert lf_crud.expire_listing_periods(db) == 1
+        assert db.get(Listing, payment.listing_id).state == "APPROVED"
+        assert not lf_crud.listing_fee_is_paid(db, payment.listing_id)
+
+    def test_a_listing_still_unpublished_at_the_deadline_is_refunded_once(self, db: Session):
+        payment = _succeeded_payment(db, session_id="cs_undelivered", intent_id="pi_undelivered")
+        db.get(Listing, payment.listing_id).state = "APPROVED"
+        payment.service_started_at = None
+        payment.recovery_deadline_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+        assert lf_crud.refund_undelivered_payments(db) == 1
+        assert lf_crud.refund_undelivered_payments(db) == 0
+        refunds = lf_crud.list_listing_fee_refunds_for_payment(db, payment.id)
+        assert [float(r.amount) for r in refunds] == [float(payment.amount)]
+
+
+class TestControls:
+    def test_a_discount_code_lowers_the_quote_and_the_country_rate_applies(self, db: Session):
+        payment, listing = _make_pending_checkout_session_payment(db, checkout_session_id="cs_promo")
+        admin = _make_admin(db, email="promo@test.com", role="super_admin")
+        market = payment.quote.market
+        policy = db.get(ListingFeePolicy, payment.quote.policy_snapshot["policy_id"])
+        policy.country_tax_rates = {"IE": 0.23}
+        db.commit()
+        controls.create_promotion(db, admin, {"code": "save10", "jurisdiction_code": market, "percent_off": 10})
+        quote = lf_crud.create_quote(db, listing, payment.quote.party, billing_country="ie", promo_code="SAVE10")
+        assert quote.discount_minor == round(lf_crud.price_amount_minor(policy) * 0.1)
+        assert quote.tax_rate == 0.23
+        with pytest.raises(HTTPException):
+            lf_crud.create_quote(db, listing, payment.quote.party, promo_code="NOPE")
+
+    def test_a_host_refund_request_moves_money_only_when_approved(self, db: Session):
+        payment = _succeeded_payment(db, session_id="cs_ask", intent_id="pi_ask")
+        payment.quote.policy_snapshot = {**payment.quote.policy_snapshot, "refund_eligible": True}
+        db.commit()
+        admin = _make_admin(db, email="ask@test.com", role="super_admin")
+        asked = controls.request_host_refund(db, payment, "Changed my mind")
+        assert lf_crud.list_listing_fee_refunds_for_payment(db, payment.id) == []
+        controls.decide_refund_request(db, admin, asked.id, approve=True, note="")
+        assert len(lf_crud.list_listing_fee_refunds_for_payment(db, payment.id)) == 1
+
+    def test_cancelling_a_waiver_takes_the_listing_down_and_reconciliation_runs(self, db: Session):
+        payment, listing = _make_pending_checkout_session_payment(db, checkout_session_id="cs_waive")
+        admin = _make_admin(db, email="waive@test.com", role="super_admin")
+        listing.state = "PUBLISHED"
+        db.commit()
+        waiver = lf_crud.grant_waiver(db, admin, listing, reason="Launch partner", duration_days=None)
+        assert lf_crud.listing_fee_is_paid(db, listing.id)
+        controls.revoke_waiver(db, admin, waiver.id)
+        assert db.get(Listing, listing.id).state == "APPROVED"
+        assert controls.reconcile_ledger(db) == []
 
 
 def _refundable(db: Session, key: str):

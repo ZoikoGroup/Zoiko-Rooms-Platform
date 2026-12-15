@@ -1,12 +1,68 @@
 from datetime import date, datetime
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
 from app.schemas.common import CamelModel
 
 MAX_MONEY_AMOUNT = 9_999_999_999.99
+
+
+CountryCode = Annotated[str, Field(pattern="^[A-Z]{2}$")]
+TaxRate = Annotated[float, Field(ge=0, le=1)]
+
+
+class ListingFeeQuoteCreate(CamelModel):
+    billing_country: str = Field(default="", max_length=2)
+    promo_code: str = Field(default="", max_length=40)
+
+
+class ListingFeeRefundRequestCreate(CamelModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class ListingFeeRefundRequestDecision(CamelModel):
+    approve: bool
+    note: str = Field(default="", max_length=500)
+
+
+class ListingFeeRefundRequestRead(CamelModel):
+    id: int
+    payment_id: int
+    reason: str
+    status: str
+    decision_note: str
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class ListingFeePromotionCreate(CamelModel):
+    code: str = Field(min_length=3, max_length=40, pattern="^[A-Za-z0-9_-]+$")
+    jurisdiction_code: str = Field(min_length=1, max_length=10)
+    percent_off: int | None = Field(default=None, ge=1, le=99)
+    amount_off_minor: int | None = Field(default=None, ge=1)
+    starts_on: date | None = None
+    ends_on: date | None = None
+    max_redemptions: int | None = Field(default=None, ge=1)
+
+
+class ListingFeePromotionRead(CamelModel):
+    id: int
+    code: str
+    jurisdiction_code: str
+    percent_off: int | None
+    amount_off_minor: int | None
+    starts_on: date
+    ends_on: date | None
+    max_redemptions: int | None
+    is_active: bool
+
+
+class ListingFeeReconciliationFinding(CamelModel):
+    payment_id: int
+    listing_id: str
+    issue: str
 
 
 class ListingFeePolicyCreate(CamelModel):
@@ -31,6 +87,8 @@ class ListingFeePolicyCreate(CamelModel):
     disclosure_text: str = ""
     refund_eligible: bool = False
     refund_window_days: int | None = None
+    duration_days: int | None = Field(default=None, ge=1, le=3650)
+    country_tax_rates: dict[CountryCode, TaxRate] | None = None
 
     @model_validator(mode="after")
     def _require_an_amount(self):
@@ -57,6 +115,8 @@ class ListingFeePolicyUpdate(CamelModel):
     disclosure_text: str | None = None
     refund_eligible: bool | None = None
     refund_window_days: int | None = None
+    duration_days: int | None = Field(default=None, ge=1, le=3650)
+    country_tax_rates: dict[CountryCode, TaxRate] | None = None
 
 
 class ListingFeePolicyRead(CamelModel):
@@ -79,6 +139,8 @@ class ListingFeePolicyRead(CamelModel):
     disclosure_text: str
     refund_eligible: bool
     refund_window_days: int | None
+    duration_days: int | None = None
+    country_tax_rates: dict[str, float] | None = None
     created_by_admin_id: int | None
     approved_by_admin_id: int | None
     approved_at: datetime | None
@@ -155,6 +217,12 @@ class ListingFeeQuoteRead(CamelModel):
     billing_entity_id: str | None = None
     billing_entity_name: str | None = None
     disclosure_text: str | None = None
+    promo_code: str | None = None
+    discount_minor: int = 0
+    duration_days: int | None = None
+    refund_eligible: bool = False
+    refund_window_days: int | None = None
+    auto_refund_after_hours: int | None = None
     expires_at: datetime
     created_at: datetime
 
@@ -205,6 +273,8 @@ class ListingFeePaymentRead(CamelModel):
     refunded_at: datetime | None = None
     credit_note_number: str | None = None
     dispute_status: str | None = None
+    # The host's latest refund request on this payment, if any.
+    refund_request_status: str | None = None
 
 
 class ListingFeeFunnelStage(CamelModel):
@@ -232,6 +302,33 @@ class ListingFeeDuplicateFlagRead(CamelModel):
     flagged_at: datetime
 
 
+class ListingFeePriceRead(CamelModel):
+    """The current price in a market, shown before a listing exists."""
+
+    total_amount: float
+    tax_amount: float
+    currency: str
+    tax_behavior: str
+    duration_days: int | None = None
+
+
+class ListingFeeWaiverCreate(CamelModel):
+    listing_id: str
+    reason: str = Field(min_length=3, max_length=500)
+    duration_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ListingFeeWaiverRead(CamelModel):
+    id: int
+    listing_id: str
+    reason: str
+    duration_days: int | None
+    service_started_at: datetime | None
+    expires_at: datetime | None
+    revoked_at: datetime | None = None
+    created_at: datetime
+
+
 class ListingFeeListingStatusRead(CamelModel):
     """Everything the fee screens need for one listing, in one call."""
 
@@ -240,6 +337,9 @@ class ListingFeeListingStatusRead(CamelModel):
     listing_address: str
     market: str | None = None
     fee_paid: bool
+    listing_state: str
+    # When the current paid period ends; None = not started or no expiry.
+    live_until: datetime | None = None
     # Publish requirements still open, other than the fee itself. Checkout
     # is refused while this is non-empty.
     checkout_blockers: list[str]

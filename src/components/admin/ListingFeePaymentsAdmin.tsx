@@ -82,6 +82,8 @@ export function ListingFeePaymentsAdmin({ showToast }: { showToast: (message: st
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [waiver, setWaiver] = useState({ listingId: "", reason: "", durationDays: "" });
+  const [waiving, setWaiving] = useState(false);
 
   const load = useCallback(async (listingId?: string) => {
     try {
@@ -134,6 +136,29 @@ export function ListingFeePaymentsAdmin({ showToast }: { showToast: (message: st
       setSubmitting(false);
     }
   }
+
+  async function grantWaiver(e: React.FormEvent) {
+    e.preventDefault();
+    setWaiving(true);
+    try {
+      await apiClientFetch("/api/finance/listing-fees/waivers", {
+        method: "POST",
+        body: JSON.stringify({
+          listingId: waiver.listingId.trim(), reason: waiver.reason.trim(),
+          durationDays: waiver.durationDays ? Number(waiver.durationDays) : null,
+        }),
+      });
+      showToast("Fee waived for this listing");
+      setWaiver({ listingId: "", reason: "", durationDays: "" });
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Failed to waive the fee");
+    } finally {
+      setWaiving(false);
+    }
+  }
+
+  const waiverInput =
+    "rounded-xl bg-slate-50 px-3 py-2 text-sm outline-none ring-1 ring-slate-200 focus:ring-2 focus:ring-primary-400 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700";
 
   return (
     <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-100 dark:bg-slate-900 dark:ring-white/10">
@@ -198,6 +223,25 @@ export function ListingFeePaymentsAdmin({ showToast }: { showToast: (message: st
         ))}
         {payments.length === 0 && <p className="text-sm text-slate-400">No Listing Fee payments.</p>}
       </div>
+      <form className="mt-5 flex flex-wrap items-center gap-2" onSubmit={grantWaiver}>
+        <p className="w-full text-xs font-semibold text-slate-500 dark:text-slate-400">
+          Waive the fee for one listing (super admin, recorded in the audit log)
+        </p>
+        <input
+          aria-label="Listing ID to waive" placeholder="Listing ID" required value={waiver.listingId}
+          onChange={(e) => setWaiver((w) => ({ ...w, listingId: e.target.value }))} className={`${waiverInput} w-40`}
+        />
+        <input
+          aria-label="Waiver reason" placeholder="Reason" required minLength={3} value={waiver.reason}
+          onChange={(e) => setWaiver((w) => ({ ...w, reason: e.target.value }))} className={`${waiverInput} w-64`}
+        />
+        <input
+          aria-label="Waived period in days" placeholder="Days (optional)" type="number" min={1}
+          value={waiver.durationDays} onChange={(e) => setWaiver((w) => ({ ...w, durationDays: e.target.value }))}
+          className={`${waiverInput} w-36`}
+        />
+        <Button type="submit" size="sm" variant="outline" loading={waiving}>Waive fee</Button>
+      </form>
 
       <Modal open={Boolean(refunding)} onClose={() => setRefunding(null)} title="Refund Listing Fee">
         {refunding && (

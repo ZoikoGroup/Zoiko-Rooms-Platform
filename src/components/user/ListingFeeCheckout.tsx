@@ -17,6 +17,7 @@ import {
   getListingFeePayment,
   getListingFeeStatus,
   reportListingFeeCheckoutCancelled,
+  requestListingFeeRefundByHost,
   resolveListingFeeCheckoutSession,
 } from "@/lib/user-api";
 
@@ -120,6 +121,21 @@ function AmountRows({
   );
 }
 
+function refundTermsFor(quote: ListingFeeQuote) {
+  const terms: string[] = [];
+  if (quote.autoRefundAfterHours) {
+    terms.push(`If we can't publish your listing within ${quote.autoRefundAfterHours} hours of payment, we refund it in full.`);
+  }
+  if (quote.refundEligible) {
+    terms.push(
+      quote.refundWindowDays != null
+        ? `You can ask for a refund within ${quote.refundWindowDays} days of payment.`
+        : "You can ask for a refund of this fee.",
+    );
+  }
+  return terms.join(" ");
+}
+
 function taxLabelFor(quote: ListingFeeQuote) {
   const rate = quote.taxRate != null ? ` (${(quote.taxRate * 100).toFixed(2).replace(/\.00$/, "")}%)` : "";
   return `${quote.taxBehavior === "INCLUSIVE" ? "Includes tax" : "Tax"}${rate}`;
@@ -155,10 +171,16 @@ export function ListingFeeCheckout({
   const [pollRound, setPollRound] = useState(0);
   const countries = useMemo(() => countryOptions(), []);
   const [downloading, setDownloading] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [promoError, setPromoError] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [askingRefund, setAskingRefund] = useState(false);
+  // What the next quote is priced for. A ref, so changing it doesn't reload the screen.
+  const quoteOptions = useRef({ billingCountry: "GB", promoCode: "" });
 
   const fetchQuote = useCallback(async (): Promise<ListingFeeQuote | null> => {
     try {
-      const fresh = await createListingFeeQuote(listingId);
+      const fresh = await createListingFeeQuote(listingId, { ...quoteOptions.current });
       setUnavailableMessage("");
       setQuote(fresh);
       return fresh;
@@ -293,6 +315,35 @@ export function ListingFeeCheckout({
     return fresh;
   }
 
+  /** Re-prices for a billing country or discount code; a code that isn't
+   *  accepted leaves the current price as it was. */
+  async function reprice(next: { billingCountry: string; promoCode: string }) {
+    setPromoError("");
+    try {
+      const fresh = await createListingFeeQuote(listingId, next);
+      quoteOptions.current = next;
+      setQuote(fresh);
+      setAgreed(false);
+    } catch (err) {
+      setPromoError(errorMessage(err, "Could not update the price."));
+    }
+  }
+
+  async function submitRefundRequest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!payment) return;
+    setAskingRefund(true);
+    try {
+      await requestListingFeeRefundByHost(payment.id, refundReason.trim());
+      setRefundReason("");
+      await showCurrentState();
+    } catch (err) {
+      showToast(errorMessage(err, "Could not send your refund request."), "error");
+    } finally {
+      setAskingRefund(false);
+    }
+  }
+
   async function goToReview() {
     setFailure("");
     if (!quote || Date.now() >= new Date(quote.expiresAt).getTime()) {
@@ -408,7 +459,7 @@ export function ListingFeeCheckout({
               </Button>
             </div>
           ) : (
-            <Loader label="Finalizing payment" />
+            <Loader label="Payment processing. Your listing is not live yet." />
           )}
         </div>
       </Card>
@@ -455,9 +506,56 @@ export function ListingFeeCheckout({
         <p className="mt-4 text-sm font-medium text-emerald-900 dark:text-emerald-200">
           There is no recurring charge for this listing.
         </p>
-        <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-          Your listing is now live -- renters can find it in Find a Room.
-        </p>
+        {status?.listingState === "PUBLISHED" ? (
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            Your listing is now live -- renters can find it in Find a Room.
+            {status.liveUntil ? ` It stays live until ${formatDate(status.liveUntil)}.` : ""}
+          </p>
+        ) : status?.listingState === "APPROVED" && !["REQUESTED", "PROCESSING"].includes(payment.refundStatus ?? "") ? (
+          <div className="mt-2 text-sm text-amber-800 dark:text-amber-300">
+            <p>
+              Payment received. We are preparing your listing. It isn&apos;t live yet -- we&apos;ll publish it
+              automatically once it&apos;s ready, and you won&apos;t be charged again.
+            </p>
+            {status.checkoutBlockers.length > 0 && (
+              <ul className="mt-1 list-disc pl-5 text-xs">
+                {status.checkoutBlockers.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            Your listing isn&apos;t live at the moment. Check My Listings for its status.
+          </p>
+        )}
+        {payment.refundRequestStatus === "OPEN" ? (
+          <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">
+            Your refund request is being reviewed.
+          </p>
+        ) : (
+          payment.refundEligible && (
+            <form className="mt-3 flex flex-wrap items-center gap-2" onSubmit={submitRefundRequest}>
+              {payment.refundRequestStatus === "DECLINED" && (
+                <p className="w-full text-sm text-slate-700 dark:text-slate-200">Your last refund request was declined.</p>
+              )}
+              <input
+                aria-label="Reason for the refund"
+                placeholder="Reason for a refund"
+                required
+                minLength={3}
+                maxLength={500}
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+                className="min-w-0 flex-1 rounded-xl bg-white px-3 py-2 text-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-white/10"
+              />
+              <Button type="submit" size="sm" variant="outline" loading={askingRefund}>
+                Request a refund
+              </Button>
+            </form>
+          )
+        )}
         <div className="mt-4 flex flex-wrap gap-2">
           <Button size="sm" variant="outline" loading={downloading} onClick={handleDownloadReceipt}>
             <Download className="h-3.5 w-3.5" aria-hidden="true" /> View receipt
@@ -548,7 +646,8 @@ export function ListingFeeCheckout({
             <ScreenHeading>Payment not completed</ScreenHeading>
           </div>
           <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">
-            {cancelled ? "Your listing has not been charged." : `${failure.replace(/\.$/, "")}. Your listing has not been charged.`}
+            {cancelled ? "" : `${failure.replace(/\.$/, "")}. `}
+            Payment was not completed. Your approved listing is saved.
           </p>
         </div>
         <div className="mt-4">
@@ -638,6 +737,12 @@ export function ListingFeeCheckout({
       <p className="mt-4 rounded-xl bg-slate-50 px-4 py-2.5 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">
         This is a one-time payment for this listing. There is no subscription and no automatic renewal.
       </p>
+      <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">
+        {quote.durationDays
+          ? `Your listing stays live for up to ${quote.durationDays} days from the day it is published.`
+          : "There is no end date for this listing period."}
+      </p>
+      {refundTermsFor(quote) && <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{refundTermsFor(quote)}</p>}
       {quote.billingEntityName && <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">Billed by {quote.billingEntityName}.</p>}
       {quote.disclosureText && <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">{quote.disclosureText}</p>}
       <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
@@ -664,7 +769,10 @@ export function ListingFeeCheckout({
           <select
             id="listing-fee-billing-country"
             value={billingCountry}
-            onChange={(e) => setBillingCountry(e.target.value)}
+            onChange={(e) => {
+              setBillingCountry(e.target.value);
+              reprice({ ...quoteOptions.current, billingCountry: e.target.value });
+            }}
             required
             autoComplete="country"
             className={selectClass}
@@ -676,12 +784,43 @@ export function ListingFeeCheckout({
             ))}
           </select>
         </div>
+        <div>
+          <label htmlFor="listing-fee-promo" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+            Discount code (optional)
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="listing-fee-promo"
+              value={promoInput}
+              onChange={(e) => setPromoInput(e.target.value)}
+              maxLength={40}
+              className={selectClass}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => reprice({ ...quoteOptions.current, promoCode: promoInput.trim() })}
+            >
+              Apply
+            </Button>
+          </div>
+          {quote.promoCode && (
+            <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">
+              {quote.promoCode} applied: {formatMoney(quote.discountMinor / 100, quote.currency)} off.
+            </p>
+          )}
+          {promoError && (
+            <p role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">
+              {promoError}
+            </p>
+          )}
+        </div>
         <label className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
           <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="mt-0.5 h-4 w-4" />
           I agree to the applicable Listing Fee Terms.
         </label>
         <Button fullWidth disabled={!canPay} loading={startingCheckout} onClick={handleStartCheckout}>
-          Continue securely to Stripe
+          Pay {formatMoney(quote.totalAmount, quote.currency)} &amp; Publish
         </Button>
         <p className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> You&apos;ll pay on Stripe&apos;s secure page --

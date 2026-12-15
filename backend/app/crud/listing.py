@@ -787,6 +787,12 @@ def _require_publication_gates(db: Session, listing: Listing) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This listing can't be published yet: " + "; ".join(failures))
 
 
+def _start_listing_period(db: Session, listing: Listing) -> None:
+    from app.crud.listing_fee import start_listing_period
+
+    start_listing_period(db, listing)
+
+
 def _require_listing_fee_paid_if_applicable(db: Session, listing: Listing) -> None:
     """ZR-PAY-002 Section 8.3/A7: 'Listing fee' is one of the checkmarks
     required for 'Eligible for publication' -- once a jurisdiction has a
@@ -799,9 +805,12 @@ def _require_listing_fee_paid_if_applicable(db: Session, listing: Listing) -> No
         DEFAULT_JURISDICTION,
         listing_fee_is_paid,
         listing_jurisdiction_code,
+        refund_pending,
         resolve_listing_fee_policy,
     )
 
+    if refund_pending(db, listing.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The Listing Fee for this listing is being refunded")
     if listing_fee_is_paid(db, listing.id):
         return
 
@@ -928,6 +937,7 @@ def _auto_approve_and_publish_low_risk_market(db: Session, listing: Listing) -> 
     listing.state = "PUBLISHED"
     if listing.published_at is None:
         listing.published_at = datetime.now(timezone.utc)
+    _start_listing_period(db, listing)
     db.commit()
     db.refresh(listing)
     _tell_interested_customers_live(db, listing)
@@ -1121,6 +1131,7 @@ def publish_listing(db: Session, listing: Listing, admin: AdminUser) -> Listing:
     listing.paused_at = None
     if listing.published_at is None:
         listing.published_at = datetime.now(timezone.utc)
+    _start_listing_period(db, listing)
     db.commit()
     db.refresh(listing)
     _tell_interested_customers_live(db, listing)

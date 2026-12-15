@@ -1070,8 +1070,33 @@ export function getOwnAgreementPaymentPreview(agreementId: number): Promise<Paym
 // --- Listing Fee (ZR-PAY-002 Section 8) --------------------------------------
 // The only payment Zoiko Rooms collects for itself.
 
-export function createListingFeeQuote(listingId: string): Promise<ListingFeeQuote> {
-  return apiClientFetch<ListingFeeQuote>(`/api/users/listing-fees/listings/${listingId}/quotes`, { method: "POST" });
+/** The current fee in a market, for disclosure before a listing exists. */
+export function getListingFeePrice(market: string): Promise<{
+  totalAmount: number;
+  taxAmount: number;
+  currency: string;
+  taxBehavior: string;
+  durationDays: number | null;
+}> {
+  return apiClientFetch(`/api/users/listing-fees/price?market=${encodeURIComponent(market)}`);
+}
+
+export function createListingFeeQuote(
+  listingId: string,
+  options?: { billingCountry?: string; promoCode?: string },
+): Promise<ListingFeeQuote> {
+  return apiClientFetch<ListingFeeQuote>(`/api/users/listing-fees/listings/${listingId}/quotes`, {
+    method: "POST",
+    ...(options ? { body: JSON.stringify(options) } : {}),
+  });
+}
+
+/** Asks for the fee back; a Zoiko super admin decides. */
+export function requestListingFeeRefundByHost(paymentId: number, reason: string): Promise<void> {
+  return apiClientFetch<void>(`/api/users/listing-fees/payments/${paymentId}/refund-requests`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
 }
 
 export function createListingFeeCheckoutSession(payload: {

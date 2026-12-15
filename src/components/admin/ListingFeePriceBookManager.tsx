@@ -34,7 +34,18 @@ const emptyPriceForm = {
   disclosureText: "",
   refundEligible: false,
   refundWindowDays: "",
+  durationDays: "",
+  countryTaxRates: "",
 };
+
+/** "IE=0.23, FR=0.2" <-> {"IE": 0.23, "FR": 0.2} */
+const parseRates = (value: string) =>
+  Object.fromEntries(
+    splitList(value).map((pair) => {
+      const [country, rate] = pair.split("=");
+      return [country.trim().toUpperCase(), Number(rate)];
+    }),
+  );
 
 const emptyEntityForm = {
   code: "ZRG_INC",
@@ -119,6 +130,10 @@ export function ListingFeePriceBookManager({ showToast }: { showToast: (message:
       disclosureText: price.disclosureText,
       refundEligible: price.refundEligible,
       refundWindowDays: price.refundWindowDays == null ? "" : String(price.refundWindowDays),
+      durationDays: price.durationDays == null ? "" : String(price.durationDays),
+      countryTaxRates: Object.entries(price.countryTaxRates ?? {})
+        .map(([country, rate]) => `${country}=${rate}`)
+        .join(", "),
     });
     setPriceModalOpen(true);
   }
@@ -136,6 +151,8 @@ export function ListingFeePriceBookManager({ showToast }: { showToast: (message:
       disclosureText: priceForm.disclosureText,
       refundEligible: priceForm.refundEligible,
       refundWindowDays: priceForm.refundWindowDays ? Number(priceForm.refundWindowDays) : null,
+      durationDays: priceForm.durationDays ? Number(priceForm.durationDays) : null,
+      countryTaxRates: parseRates(priceForm.countryTaxRates),
     };
     setBusy("price");
     try {
@@ -504,6 +521,31 @@ export function ListingFeePriceBookManager({ showToast }: { showToast: (message:
               onChange={(e) => setPriceForm((f) => ({ ...f, disclosureText: e.target.value }))}
               rows={2}
               className={`${inputClass} resize-none`}
+            />
+          </div>
+          <div>
+            <label className={labelClass} htmlFor="price-country-rates">
+              Tax rate by billing country <span className="font-normal normal-case text-slate-400">(optional, e.g. IE=0.23, FR=0.2)</span>
+            </label>
+            <input
+              id="price-country-rates"
+              value={priceForm.countryTaxRates}
+              pattern="\s*([A-Za-z]{2}\s*=\s*(0(\.\d+)?|1)\s*,?\s*)*"
+              onChange={(e) => setPriceForm((f) => ({ ...f, countryTaxRates: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className={labelClass} htmlFor="price-duration-days">
+              Listing period (days) <span className="font-normal normal-case text-slate-400">(blank = no expiry)</span>
+            </label>
+            <input
+              id="price-duration-days"
+              type="number"
+              min={1}
+              value={priceForm.durationDays}
+              onChange={(e) => setPriceForm((f) => ({ ...f, durationDays: e.target.value }))}
+              className={inputClass}
             />
           </div>
           <div className="flex items-center gap-2">

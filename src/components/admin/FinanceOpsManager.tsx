@@ -15,6 +15,7 @@ import { Modal } from "@/components/ui/Modal";
 import { ListingFeePriceBookManager } from "@/components/admin/ListingFeePriceBookManager";
 import { RentalPaymentDisputesManager } from "@/components/admin/RentalPaymentDisputesManager";
 import { RentalPaymentSupportManager } from "@/components/admin/RentalPaymentSupportManager";
+import { ListingFeeControls } from "@/components/admin/ListingFeeControls";
 import { ListingFeePaymentsAdmin } from "@/components/admin/ListingFeePaymentsAdmin";
 import { apiClientFetch } from "@/lib/api-client";
 import {
@@ -201,6 +202,7 @@ export function FinanceOpsManager() {
       <ListingFeePriceBookManager showToast={showToast} />
 
       <ListingFeePaymentsAdmin showToast={showToast} />
+      <ListingFeeControls showToast={showToast} />
 
       <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-100 dark:bg-slate-900 dark:ring-white/10">
         <div className="flex items-center justify-between">
