@@ -712,6 +712,10 @@ export interface ListingFeePolicy {
   disclosureText: string;
   refundEligible: boolean;
   refundWindowDays: number | null;
+  /** Tax rate by billing country where it differs from taxRate. */
+  countryTaxRates: Record<string, number> | null;
+  /** How long one payment keeps a listing public; null = no expiry. */
+  durationDays: number | null;
   createdByAdminId: number | null;
   approvedByAdminId: number | null;
   approvedAt: string | null;
@@ -773,6 +777,13 @@ export interface ListingFeeQuote {
   billingEntityId: string | null;
   billingEntityName: string | null;
   disclosureText: string | null;
+  promoCode: string | null;
+  discountMinor: number;
+  durationDays: number | null;
+  refundEligible: boolean;
+  refundWindowDays: number | null;
+  /** Unpublished this long after payment = refunded in full; null = off. */
+  autoRefundAfterHours: number | null;
   expiresAt: string;
   createdAt: string;
 }
@@ -817,6 +828,8 @@ export interface ListingFeePayment {
   refundId: number | null;
   refundedAt: string | null;
   creditNoteNumber: string | null;
+  /** OPEN / APPROVED / DECLINED -- the host's latest refund request. */
+  refundRequestStatus?: string | null;
   disputeStatus: string | null;
 }
 
@@ -848,6 +861,10 @@ export interface ListingFeeListingStatus {
   listingAddress: string;
   market: string | null;
   feePaid: boolean;
+  /** e.g. PUBLISHED, or APPROVED while a paid listing waits to go live. */
+  listingState: string;
+  /** When the current paid period ends; null = not started or no expiry. */
+  liveUntil: string | null;
   /** Publish requirements still open, other than the fee. Checkout is
    *  refused by the server while this isn't empty. */
   checkoutBlockers: string[];

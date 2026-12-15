@@ -89,6 +89,12 @@ class ListingFeePolicy(Base):
     # payment it stays eligible once opted in -- null means no time limit.
     refund_eligible: Mapped[bool] = mapped_column(default=False)
     refund_window_days: Mapped[int | None] = mapped_column(nullable=True)
+    # How long one payment keeps the listing public, counted from the moment
+    # it is published. NULL = no expiry.
+    duration_days: Mapped[int | None] = mapped_column(nullable=True)
+    # Tax rate by billing country where it differs from tax_rate, e.g.
+    # {"IE": 0.23}. Empty = one rate for everyone.
+    country_tax_rates: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # -- ZR-PAY-CFG-001 Price Book fields --
     # Integer minor units (pence/cents) -- the source of truth for pricing.
@@ -138,6 +144,7 @@ class ListingFeeQuote(Base):
     tax_amount_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     total_amount_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     policy_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    promotion_id: Mapped[int | None] = mapped_column(nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
@@ -181,6 +188,30 @@ class ListingFeeQuote(Base):
     def disclosure_text(self) -> str | None:
         return (self.policy_snapshot or {}).get("disclosure_text")
 
+    @property
+    def promo_code(self) -> str | None:
+        return (self.policy_snapshot or {}).get("promo_code")
+
+    @property
+    def discount_minor(self) -> int:
+        return (self.policy_snapshot or {}).get("discount_minor") or 0
+
+    @property
+    def duration_days(self) -> int | None:
+        return (self.policy_snapshot or {}).get("duration_days")
+
+    @property
+    def refund_eligible(self) -> bool:
+        return bool((self.policy_snapshot or {}).get("refund_eligible"))
+
+    @property
+    def refund_window_days(self) -> int | None:
+        return (self.policy_snapshot or {}).get("refund_window_days")
+
+    @property
+    def auto_refund_after_hours(self) -> int | None:
+        return (self.policy_snapshot or {}).get("auto_refund_after_hours")
+
 
 class ListingFeePayment(Base):
     """ZR-PAY-002 Section 8.2/12.2 POST /listing-fees/checkout-sessions: one
@@ -210,6 +241,11 @@ class ListingFeePayment(Base):
     status: Mapped[str] = mapped_column(String(20), default="PENDING")
     idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
     billing_country: Mapped[str] = mapped_column(String(2), default="")
+    # The paid listing period: starts when the listing is first published.
+    service_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Refunded in full if the listing is still unpublished by then.
+    recovery_deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Known immediately at checkout creation (Stripe returns the Checkout
     # Session id synchronously) -- this is what the return-leg from Stripe's
     # hosted page resolves against (see crud/listing_fee.py:
@@ -328,3 +364,58 @@ class ListingFeeProviderEvent(Base):
     event_type: Mapped[str] = mapped_column(String(30), nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ListingFeeWaiver(Base):
+    """A super admin's recorded decision that a listing owes no Listing Fee --
+    never represented as a payment."""
+
+    __tablename__ = "listing_fee_waivers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    listing_id: Mapped[str] = mapped_column(ForeignKey("listings.id", ondelete="CASCADE"), nullable=False, index=True)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    duration_days: Mapped[int | None] = mapped_column(nullable=True)
+    granted_by_admin_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    service_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class ListingFeePromotion(Base):
+    """A discount code for one market. One code per checkout (no stacking) and
+    one use per listing. A free listing is a waiver, not a 100% code."""
+
+    __tablename__ = "listing_fee_promotions"
+    __table_args__ = (Index("uq_listing_fee_promotions_code", "code", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    jurisdiction_code: Mapped[str] = mapped_column(String(10), nullable=False)
+    percent_off: Mapped[int | None] = mapped_column(nullable=True)
+    amount_off_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    starts_on: Mapped[date] = mapped_column(Date, nullable=False)
+    ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    max_redemptions: Mapped[int | None] = mapped_column(nullable=True)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_by_admin_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class ListingFeeRefundRequest(Base):
+    """A host asking for their fee back. It moves no money until a super admin
+    approves it, which creates the ordinary ListingFeeRefund."""
+
+    __tablename__ = "listing_fee_refund_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payment_id: Mapped[int] = mapped_column(
+        ForeignKey("listing_fee_payments.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="OPEN")
+    decision_note: Mapped[str] = mapped_column(String(500), default="")
+    decided_by_admin_id: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

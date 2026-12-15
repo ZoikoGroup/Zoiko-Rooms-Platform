@@ -516,6 +516,13 @@ class Settings(BaseSettings):
     # authority = no instructions). On everywhere by default; only the legacy
     # test suite turns them off for tests that predate these rules.
     listing_fee_fail_closed: bool = True
+    # A paid listing still unpublished after this many hours is refunded in
+    # full. 0 turns automatic refunds off.
+    listing_fee_auto_refund_after_hours: int = 24
+    # Paid but not live for this long alerts the host and super admins.
+    listing_fee_stuck_alert_minutes: int = 5
+    # How often publish retries, alerts, refunds and expiry run.
+    listing_fee_job_interval_seconds: int = 60
     payment_receipt_authority_required: bool = True
 
     @property

@@ -1,23 +1,18 @@
 """Checks, and optionally creates, the Stripe webhook endpoints Zoiko Rooms
 depends on.
 
-- Listing Fee (always): /api/finance/listing-fees/stripe/webhook, an
+- Listing Fee: /api/finance/listing-fees/stripe/webhook, an
   ordinary *account* endpoint -- the Listing Fee is charged on Zoiko's own
   Stripe account. It must receive checkout completion/expiry, refunds
   (including failed ones) and disputes, or paid fees can sit pending,
   refunds can stick in "processing", and chargebacks go unnoticed.
-- Rent (only while RENT_CARD_CHECKOUT_ENABLED is on): /api/finance/
-  rental-payments/stripe/webhook, a *Connect* endpoint -- rent is charged on
-  the host's own connected account, and Stripe only sends those events to an
-  endpoint registered for connected accounts. With rent paid to hosts
-  directly (the default) it isn't needed.
 
 Usage (from backend/, with STRIPE_SECRET_KEY set):
     python check_stripe_webhooks.py https://api.zoikorooms.com
     python check_stripe_webhooks.py https://api.zoikorooms.com --create
 
 --create registers any missing endpoint and prints its signing secret once
--- put it in STRIPE_LISTING_FEE_WEBHOOK_SECRET / STRIPE_RENTAL_PAYMENT_WEBHOOK_SECRET.
+-- put it in STRIPE_LISTING_FEE_WEBHOOK_SECRET.
 Exits non-zero when the setup is incomplete, so it can gate a deploy.
 """
 
@@ -59,26 +54,6 @@ LISTING_FEE = EndpointSpec(
     }),
     secret_setting="stripe_listing_fee_webhook_secret",
 )
-
-RENT = EndpointSpec(
-    label="Rent (card checkout)",
-    path="/api/finance/rental-payments/stripe/webhook",
-    connect=True,
-    # Everything crud/external_payment_session.py:STRIPE_EVENT_TYPE_MAP and the
-    # route's own account.updated handling act on.
-    events=frozenset({
-        "checkout.session.completed",
-        "checkout.session.async_payment_failed",
-        "charge.refunded",
-        "charge.refund.updated",
-        "charge.dispute.created",
-        "charge.dispute.updated",
-        "charge.dispute.closed",
-        "account.updated",
-    }),
-    secret_setting="stripe_rental_payment_webhook_secret",
-)
-
 
 def _check(stripe, base_url: str, spec: EndpointSpec, *, create: bool, all_endpoints: list) -> list[str]:
     url = base_url + spec.path
@@ -132,7 +107,7 @@ def main(argv: list[str]) -> int:
     base_url = args[0].rstrip("/")
     all_endpoints = list(stripe.WebhookEndpoint.list(limit=100).auto_paging_iter())
 
-    specs = [LISTING_FEE] + ([RENT] if settings.rent_card_checkout_enabled else [])
+    specs = [LISTING_FEE]
     problems: list[str] = []
     for spec in specs:
         problems += _check(stripe, base_url, spec, create=create, all_endpoints=all_endpoints)
