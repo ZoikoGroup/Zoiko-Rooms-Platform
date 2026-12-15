@@ -466,7 +466,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
         conversationId = created.id;
         setActiveId(conversationId);
         setActiveTitle(content.slice(0, 60));
-        setConversations((prev) => [created, ...prev]);
+        setConversations((prev) => [{ ...created, title: content.slice(0, 60) }, ...prev]);
       }
 
       const controller = new AbortController();
@@ -498,6 +498,11 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
       }
 
       const finalContent = assistantDone || streamBufRef.current;
+      if (!finalContent.trim()) {
+        // The assistant returned nothing: say so and offer a retry instead of failing silently.
+        setError(t("The assistant didn't return an answer. Please try again."));
+        setLastFailedContent(content);
+      }
       if (finalContent.trim()) {
         addMessage({
           id: Date.now() + 1,
@@ -577,7 +582,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                   draggable={false}
                 />
                 <p className="hidden truncate text-xs text-slate-500 dark:text-slate-400 sm:block">
-                  {isContinuing && activeTitle ? activeTitle : "Your rental & hosting helper"}
+                  {isContinuing && activeTitle ? activeTitle : t("Your rental & hosting helper")}
                 </p>
                 <AssistantStatus />
               </div>
@@ -662,8 +667,9 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             <div className="flex flex-col gap-3">
               <AssistantHome onAsk={(text) => sendMessage(text, { lang: "EN", display: t(text) })} disabled={sending} t={t} />
               <p className="text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
-                Ask Zoiko is an AI assistant. It can provide information and help you use Zoiko Rooms. It does not make
-                eligibility, compliance, ranking, application, payment, agreement, or tenancy decisions.
+                {t(
+                  "Ask Zoiko is an AI assistant. It can provide information and help you use Zoiko Rooms. It does not make eligibility, compliance, ranking, application, payment, agreement, or tenancy decisions."
+                )}
               </p>
             </div>
           )}
@@ -793,7 +799,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
                   onClick={() => sendMessage(lastFailedContent)}
                   className="shrink-0 rounded-full px-3 py-1 text-xs font-semibold underline-offset-2 hover:underline"
                 >
-                  Retry
+                  {t("Retry")}
                 </button>
               )}
             </div>
@@ -958,7 +964,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
         {historyOpen && (
           <div className="animate-fade-up absolute inset-0 z-20 flex flex-col rounded-2xl bg-white dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-white/10">
-              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">Conversations</p>
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{t("Conversations")}</p>
               <button
                 onClick={() => setHistoryOpen(false)}
                 aria-label="Close history"
@@ -969,7 +975,7 @@ export function UserChatPanel({ open, onClose }: UserChatPanelProps) {
             </div>
             <div className="flex-1 space-y-1 overflow-y-auto p-3">
               {conversations.length === 0 && (
-                <p className="px-3 py-8 text-center text-sm text-slate-400">No past conversations yet.</p>
+                <p className="px-3 py-8 text-center text-sm text-slate-400">{t("No past conversations yet.")}</p>
               )}
               {conversations.map((conversation) =>
                 confirmDeleteId === conversation.id ? (
