@@ -13,6 +13,7 @@ later without changing the contract.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -33,17 +34,53 @@ _STOPWORDS = frozenset(
     "a an and are as at be but by can do does for from has have how i if in is it its "
     "me my of on or our so than that the their them then there these they this to us "
     "was we what when where which who why will with you your about get tell explain "
-    "please mean means define meaning".split()
+    "please mean means define meaning much many long any also whether platform let lets allow able use need want".split()
 )
 
 
 def _stem(word: str) -> str:
     """Cheap plural folding so 'application' matches 'applications'."""
+    if word.startswith("verif"):  # verify / verified / verification
+        return "verif"
+    if word in ("listing", "listings"):
+        return "list"
+    if word.startswith(("decid", "decis")):  # decide / decides / decided / decision(s)
+        return "decid"
     if len(word) > 4 and word.endswith("ies"):
         return word[:-3] + "y"
     if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
         return word[:-1]
     return word
+
+
+# Words people use interchangeably with the platform's own wording. Matches through these count for
+# less than the user's own words.
+_SYNONYMS = {
+    "cost": ("price", "pricing", "fee", "charge", "plan"),
+    "price": ("cost", "pricing", "fee", "plan"),
+    "pricing": ("price", "cost", "fee", "plan"),
+    "fee": ("charge", "price", "pricing", "cost"),
+    "charge": ("fee", "price", "cost"),
+    "contact": ("support", "email"),
+    "email": ("contact", "support"),
+    "phone": ("contact", "support"),
+    "reach": ("contact", "support"),
+    "help": ("support",),
+    "document": ("requirement", "evidence"),
+    "paperwork": ("requirement", "evidence"),
+}
+
+
+def _expand(keywords: list[str]) -> list[str]:
+    seen = set(keywords)
+    extra: list[str] = []
+    for kw in keywords:
+        for syn in _SYNONYMS.get(kw, ()):
+            syn = _stem(syn)
+            if syn not in seen:
+                seen.add(syn)
+                extra.append(syn)
+    return extra
 
 
 def _keywords(query: str) -> list[str]:
@@ -142,9 +179,35 @@ def retrieve(
         .where(and_(*base))
     ).all()
 
-    hits: list[RetrievalHit] = []
+    # Weight each word by how rare it is across the eligible chunks, so "zoiko" and "rooms" (in every
+    # article) count for little and a specific word like "passport" or "fee" decides the ranking. A
+    # title that closely matches the question gets a boost, so "What is Zoiko Rooms?" finds the article
+    # of that name rather than whichever short chunk happens to repeat the words.
+    synonyms = _expand(keywords)
+    q_all = {_stem(t) for t in _WORD_RE.findall((query or "").lower())}
+    terms = [(kw, 1.0) for kw in keywords] + [(sy, 0.5) for sy in synonyms]
+    prepared = []
+    df: dict[str, int] = {t: 0 for t, _ in terms}
     for chunk, document, release in rows:
-        score = _score_chunk(chunk, keywords)
+        words = {_stem(w) for w in _WORD_RE.findall(chunk.content_search or "")}
+        title = {_stem(w) for w in _WORD_RE.findall((document.title or "").lower())}
+        prepared.append((chunk, document, release, words, title))
+        for t in df:
+            if t in words or t in title:
+                df[t] += 1
+    n_rows = max(len(prepared), 1)
+    idf = {t: math.log(1 + n_rows / max(c, 1)) for t, c in df.items()}
+    total_w = sum(idf[t] * w for t, w in terms) or 1.0
+
+    hits: list[RetrievalHit] = []
+    for chunk, document, release, words, title in prepared:
+        matched = sum(idf[t] * w for t, w in terms if t in words or t in title)
+        if matched <= 0:
+            continue
+        score = matched * (0.5 + 0.5 * (matched / total_w))
+        score += 1.5 * sum(idf[t] * w for t, w in terms if t in title)
+        if title:
+            score += 4.0 * len(q_all & title) / len(q_all | title)
         if score <= _MIN_SCORE:
             continue
         hits.append(
