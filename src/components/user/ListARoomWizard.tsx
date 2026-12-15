@@ -14,6 +14,7 @@ import {
   createHostedProperty,
   createHostedRoom,
   errorMessage,
+  getListingFeePrice,
   listHostedProperties,
   listHostedRooms,
   listOpenJurisdictions,
@@ -23,7 +24,7 @@ import { RegionSelect } from "@/components/user/RegionSelect";
 import { ImageGalleryUploader } from "@/components/admin/ImageGalleryUploader";
 import { ListingFilterFields, hasFurnishingAnswer } from "@/components/user/ListingFilterFields";
 import { roomTypeChoices } from "@/lib/room-types";
-import { formatCurrency, resolveImageUrl } from "@/lib/utils";
+import { formatCurrency, formatMoney, resolveImageUrl } from "@/lib/utils";
 import { Field, inputClass, selectClass } from "@/components/user/ui";
 import { useUserSession } from "@/components/user/UserSessionContext";
 
@@ -175,6 +176,34 @@ export function ListARoomWizard({
   const [error, setError] = useState("");
 
   const { identityVerified } = useUserSession();
+
+  // The Listing Fee is disclosed up front, for the market of the chosen
+  // property. null = no region picked yet, so there is no price to show.
+  const feeMarket =
+    propertyChoice.mode === "existing"
+      ? (properties.find((p) => p.id === propertyChoice.propertyId)?.jurisdictionCode ?? "")
+      : propertyChoice.jurisdictionCode || null;
+  const [feeNotice, setFeeNotice] = useState("");
+
+  useEffect(() => {
+    setFeeNotice("");
+    if (!open || loadingContext || feeMarket === null) return;
+    let cancelled = false;
+    getListingFeePrice(feeMarket)
+      .then((price) => {
+        if (cancelled) return;
+        const tax = price.taxAmount > 0 ? " incl. tax" : "";
+        const period = price.durationDays ? ` for up to ${price.durationDays} days` : "";
+        setFeeNotice(
+          `Listing fee: ${formatMoney(price.totalAmount, price.currency)}${tax}, one-time${period}. Saving and submitting are free; ` +
+            "you pay once the listing is approved, just before it's published.",
+        );
+      })
+      .catch((err) => !cancelled && setFeeNotice(errorMessage(err, "")));
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loadingContext, feeMarket]);
 
   const numericPrice = Number(details.pricePerNight) || 0;
   const numericMinStay = Math.max(1, Number(details.minStayNights) || 30);
@@ -405,6 +434,11 @@ export function ListARoomWizard({
           <p className="py-8 text-center text-sm text-slate-400">Loading your properties...</p>
         ) : (
           <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1">
+            {feeNotice && (
+              <p className="rounded-xl bg-primary-50 px-4 py-2.5 text-xs text-primary-900 dark:bg-primary-500/10 dark:text-primary-200">
+                {feeNotice}
+              </p>
+            )}
             {step === 0 && (
               <div className="space-y-3">
                 <p className="text-xs text-slate-500 dark:text-slate-400">Which property is this room in?</p>

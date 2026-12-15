@@ -21,6 +21,8 @@ from app.core.listing_fee_receipt_documents import read_listing_fee_receipt_docu
 from app.crud import listing as listing_crud
 from app.crud import billing_entity as billing_entity_crud
 from app.crud import listing_fee as listing_fee_crud
+from app.crud import listing_fee_controls as controls_crud
+from app.services.policy import get_policy
 from app.db.session import get_db
 from app.models.admin_user import AdminUser
 from app.models.party import Party
@@ -38,10 +40,14 @@ from app.schemas.listing_fee import (
     ListingFeePolicyCreate,
     ListingFeePolicyRead,
     ListingFeePolicyUpdate,
+    ListingFeePriceRead,
+    ListingFeeQuoteCreate,
     ListingFeeQuoteRead,
     ListingFeeReceiptRead,
     ListingFeeRefundCreate,
     ListingFeeRefundRead,
+    ListingFeeWaiverCreate,
+    ListingFeeWaiverRead,
 )
 from app.services import stripe_client
 
@@ -90,14 +96,36 @@ def _get_own_listing_or_404(db: Session, listing_id: str, user: UserAccount):
     return listing
 
 
+@router.get("/price", response_model=ListingFeePriceRead)
+def get_listing_fee_price(market: str = "", db: Session = Depends(get_db)):
+    """The fee a host is told about before filling in a listing. Read-only: no
+    quote is created, and the amount charged is still the quote's."""
+    policy = listing_fee_crud.resolve_listing_fee_policy(db, market or listing_fee_crud.DEFAULT_JURISDICTION)
+    _, tax_minor, total_minor = listing_fee_crud.compute_tax_minor(
+        listing_fee_crud.price_amount_minor(policy), float(policy.tax_rate), policy.tax_behavior,
+    )
+    return ListingFeePriceRead(
+        total_amount=stripe_client.from_minor_units(total_minor, policy.currency),
+        tax_amount=stripe_client.from_minor_units(tax_minor, policy.currency),
+        currency=policy.currency,
+        tax_behavior=policy.tax_behavior,
+        duration_days=policy.duration_days,
+    )
+
+
 @router.post("/listings/{listing_id}/quotes", response_model=ListingFeeQuoteRead, status_code=status.HTTP_201_CREATED)
 def post_create_listing_fee_quote(
-    listing_id: str, request: Request, user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
+    listing_id: str, request: Request, payload: ListingFeeQuoteCreate | None = None,
+    user: UserAccount = Depends(get_current_user), db: Session = Depends(get_db),
 ):
     """ZR-PAY-002 Section 8.1 POST /listing-fees/quotes."""
     listing = _get_own_listing_or_404(db, listing_id, user)
     party = _get_own_party_or_400(db, user)
-    quote = listing_fee_crud.create_quote(db, listing, party, correlation_id=get_correlation_id(request))
+    options = payload or ListingFeeQuoteCreate()
+    quote = listing_fee_crud.create_quote(
+        db, listing, party, correlation_id=get_correlation_id(request),
+        billing_country=options.billing_country, promo_code=options.promo_code,
+    )
     listing_fee_crud.flag_possible_duplicate_listing(db, listing, party, correlation_id=get_correlation_id(request))
     return quote
 
@@ -113,6 +141,8 @@ def get_listing_fee_status(listing_id: str, user: UserAccount = Depends(get_curr
         listing_id=listing.id, listing_name=listing.name, listing_address=listing.location or listing.city or "",
         market=listing_fee_crud.listing_jurisdiction_code(listing) or listing_fee_crud.DEFAULT_JURISDICTION,
         fee_paid=listing_fee_crud.listing_fee_is_paid(db, listing.id),
+        listing_state=listing.state,
+        live_until=payment.expires_at if payment else None,
         checkout_blockers=listing_fee_crud.listing_fee_checkout_blockers(db, listing),
         latest_payment=_to_payment_read(db, payment, ensure_receipt=True) if payment else None,
     )
@@ -148,6 +178,13 @@ def post_create_listing_fee_checkout_session(
             status.HTTP_409_CONFLICT,
             "Submit the listing first -- it's approved automatically once every verification is complete, "
             "then the Listing Fee can be paid.",
+        )
+    draft = quote.listing.current_draft_version
+    if draft is not None and draft.approval_status != "APPROVED" and get_policy(
+        quote.listing.market_release, "publication.requires_approval",
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This listing was edited after approval -- it needs review before you can pay.",
         )
     payment, checkout_url = listing_fee_crud.create_checkout(
         db, quote, party, idempotency_key=payload.idempotency_key, billing_country=payload.billing_country,
@@ -216,7 +253,9 @@ def _to_payment_read(db: Session, payment, *, ensure_receipt: bool = False) -> L
             db.rollback()
             receipt = None
     quote = payment.quote
+    asked = controls_crud.latest_refund_request(db, payment.id)
     return ListingFeePaymentRead(
+        refund_request_status=asked.status if asked else None,
         id=payment.id, quote_id=payment.quote_id, listing_id=payment.listing_id, amount=float(payment.amount),
         currency=payment.currency, status=payment.status, billing_country=payment.billing_country,
         failure_message=payment.failure_message, created_at=payment.created_at, paid_at=payment.paid_at,
@@ -463,3 +502,19 @@ async def post_listing_fee_stripe_webhook(request: Request, db: Session = Depend
 
     listing_fee_crud.ingest_stripe_webhook_event(db, event, correlation_id=get_correlation_id(request))
     return {"received": True}
+
+
+@admin_router.post("/waivers", response_model=ListingFeeWaiverRead, status_code=status.HTTP_201_CREATED)
+def post_grant_listing_fee_waiver(
+    payload: ListingFeeWaiverCreate, request: Request,
+    admin: AdminUser = Depends(require_super_admin), db: Session = Depends(get_db),
+):
+    """Records that a listing owes no Listing Fee (and publishes it if that was
+    all it was waiting for)."""
+    listing = listing_crud.get_listing(db, payload.listing_id)
+    if listing is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Listing not found")
+    return listing_fee_crud.grant_waiver(
+        db, admin, listing, reason=payload.reason, duration_days=payload.duration_days,
+        correlation_id=get_correlation_id(request),
+    )

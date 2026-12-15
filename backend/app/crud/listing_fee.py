@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
+from types import SimpleNamespace
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, or_, select
@@ -23,19 +24,24 @@ from app.core.listing_fee_receipt_documents import save_listing_fee_receipt_docu
 from app.crud.audit import log_audit_event
 from app.crud.events import emit_event
 from app.crud.ids import new_id
+from app.services.policy import get_policy
 from app.crud import notification as notif_crud
 from app.models.admin_user import AdminUser
 from app.models.domain_event import DomainEvent
 from app.models.listing import Listing
+from app.models.notification import Notification
+from app.schemas.listing_fee import ListingFeeRefundCreate
 from app.models.listing_fee import (
     LISTING_FEE_QUOTE_TTL_SECONDS,
     LISTING_FEE_TAX_BEHAVIORS,
     ListingFeePayment,
     ListingFeePolicy,
+    ListingFeePromotion,
     ListingFeeProviderEvent,
     ListingFeeQuote,
     ListingFeeReceipt,
     ListingFeeRefund,
+    ListingFeeWaiver,
 )
 from app.models.party import Party
 from app.services import stripe_client
@@ -367,6 +373,8 @@ def to_policy_snapshot(policy: ListingFeePolicy) -> dict:
         "refund_eligible": policy.refund_eligible,
         "refund_window_days": policy.refund_window_days,
         "disclosure_text": policy.disclosure_text,
+        "duration_days": policy.duration_days,
+        "auto_refund_after_hours": settings.listing_fee_auto_refund_after_hours or None,
     }
 
 
@@ -377,7 +385,32 @@ def get_quote_or_404(db: Session, quote_id: int) -> ListingFeeQuote:
     return quote
 
 
-def create_quote(db: Session, listing: Listing, party: Party, *, correlation_id: str = "") -> ListingFeeQuote:
+def find_promotion(db: Session, code: str, jurisdiction_code: str, listing_id: str, *, lock: bool = False):
+    """The usable discount code, or a 409 saying it isn't. A use is a paid or
+    in-progress checkout; an abandoned one that FAILED doesn't count."""
+    invalid = HTTPException(status.HTTP_409_CONFLICT, "This discount code isn't valid for this listing")
+    query = select(ListingFeePromotion).where(ListingFeePromotion.code == code.strip().upper())
+    promotion = db.scalar(query.with_for_update() if lock else query)
+    today = date.today()
+    if (
+        promotion is None or not promotion.is_active or promotion.jurisdiction_code != jurisdiction_code
+        or promotion.starts_on > today or (promotion.ends_on is not None and promotion.ends_on < today)
+    ):
+        raise invalid
+    used = db.execute(
+        select(ListingFeePayment.listing_id)
+        .join(ListingFeeQuote, ListingFeeQuote.id == ListingFeePayment.quote_id)
+        .where(ListingFeeQuote.promotion_id == promotion.id, ListingFeePayment.status.in_(("SUCCEEDED", "PENDING")))
+    ).scalars().all()
+    if listing_id in used or (promotion.max_redemptions is not None and len(used) >= promotion.max_redemptions):
+        raise invalid
+    return promotion
+
+
+def create_quote(
+    db: Session, listing: Listing, party: Party, *, correlation_id: str = "", billing_country: str = "",
+    promo_code: str = "",
+) -> ListingFeeQuote:
     """ZR-PAY-002 Section 8.1/12.2 POST /listing-fees/quotes. Resolves amount/
     tax/currency from the listing's own jurisdiction (falling back to
     DEFAULT_JURISDICTION, same fallback crud/payment_provider.py:
@@ -387,9 +420,21 @@ def create_quote(db: Session, listing: Listing, party: Party, *, correlation_id:
     jurisdiction_code = listing_jurisdiction_code(listing) or DEFAULT_JURISDICTION
     policy = resolve_listing_fee_policy(db, jurisdiction_code)
 
-    fee_minor, tax_minor, total_minor = compute_tax_minor(
-        price_amount_minor(policy), float(policy.tax_rate), policy.tax_behavior,
-    )
+    price_minor = price_amount_minor(policy)
+    promotion = find_promotion(db, promo_code, jurisdiction_code, listing.id) if promo_code.strip() else None
+    discount_minor = 0
+    if promotion is not None:
+        discount_minor = (
+            int((Decimal(price_minor) * promotion.percent_off / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            if promotion.percent_off else (promotion.amount_off_minor or 0)
+        )
+        if discount_minor >= price_minor:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This discount code isn't valid for this listing")
+    country = billing_country.strip().upper()
+    country_rates = policy.country_tax_rates or {}
+    tax_rate = float(country_rates.get(country, policy.tax_rate))
+
+    fee_minor, tax_minor, total_minor = compute_tax_minor(price_minor - discount_minor, tax_rate, policy.tax_behavior)
     amount = stripe_client.from_minor_units(fee_minor, policy.currency)
     quote = ListingFeeQuote(
         listing_id=listing.id,
@@ -401,7 +446,12 @@ def create_quote(db: Session, listing: Listing, party: Party, *, correlation_id:
         tax_amount_minor=tax_minor,
         total_amount_minor=total_minor,
         currency=policy.currency,
-        policy_snapshot=to_policy_snapshot(policy),
+        policy_snapshot={
+            **to_policy_snapshot(policy), "tax_rate": tax_rate,
+            "billing_country": country, "country_tax": bool(country_rates),
+            "discount_minor": discount_minor, "promo_code": promotion.code if promotion else None,
+        },
+        promotion_id=promotion.id if promotion else None,
         # ZR-PAY-CFG-001 Decision 6: 30 minutes, fixed.
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=LISTING_FEE_QUOTE_TTL_SECONDS),
     )
@@ -588,7 +638,19 @@ def listing_fee_is_paid(db: Session, listing_id: str) -> bool:
     longer counts: the lister has their money back, so the listing must pay
     again before it can be published again. Partial refunds still count.
     Neither does a payment under an OPEN or LOST chargeback -- the bank has
-    pulled the funds back; a WON dispute counts again."""
+    pulled the funds back; a WON dispute counts again. Nor does one whose listing period
+    has ended. A recorded waiver still in its period counts like a payment."""
+    now = datetime.now(timezone.utc)
+    waived = db.scalar(
+        select(ListingFeeWaiver.id)
+        .where(
+            ListingFeeWaiver.listing_id == listing_id, ListingFeeWaiver.revoked_at.is_(None),
+            or_(ListingFeeWaiver.expires_at.is_(None), ListingFeeWaiver.expires_at > now),
+        )
+        .limit(1)
+    )
+    if waived is not None:
+        return True
     fully_refunded = (
         select(ListingFeeRefund.id)
         .where(ListingFeeRefund.payment_id == ListingFeePayment.id, ListingFeeRefund.status == "REFUNDED")
@@ -602,6 +664,7 @@ def listing_fee_is_paid(db: Session, listing_id: str) -> bool:
                 ListingFeePayment.status == "SUCCEEDED",
                 ~fully_refunded,
                 or_(ListingFeePayment.dispute_status.is_(None), ListingFeePayment.dispute_status == "WON"),
+                or_(ListingFeePayment.expires_at.is_(None), ListingFeePayment.expires_at > now),
             )
             .limit(1)
         )
@@ -684,6 +747,9 @@ def create_checkout(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This quote does not belong to you")
     if datetime.now(timezone.utc) >= quote.expires_at:
         raise HTTPException(status.HTTP_409_CONFLICT, "This quote has expired -- request a new one")
+    snapshot = quote.policy_snapshot or {}
+    if snapshot.get("country_tax") and snapshot.get("billing_country") != billing_country.strip().upper():
+        raise HTTPException(status.HTTP_409_CONFLICT, "The tax depends on your billing country -- request a new quote")
 
     # Serialize checkout starts per listing (a no-op on SQLite), so two tabs
     # can't both pass the checks below and each open a payable session.
@@ -716,6 +782,9 @@ def create_checkout(
                 status.HTTP_409_CONFLICT,
                 "A Listing Fee payment for this listing is still being processed -- please wait for it to finish",
             )
+
+    if quote.promotion_id:
+        find_promotion(db, quote.promo_code, quote.market, quote.listing_id, lock=True)
 
     origin = frontend_origin or settings.frontend_url
     success_url = f"{origin}/account/host/listings?stripeCheckout=success&checkoutSessionId={{CHECKOUT_SESSION_ID}}"
@@ -903,6 +972,8 @@ def _complete_payment_success(db: Session, payment: ListingFeePayment, *, correl
         return
     payment.status = "SUCCEEDED"
     payment.paid_at = datetime.now(timezone.utc)
+    if settings.listing_fee_auto_refund_after_hours > 0:
+        payment.recovery_deadline_at = payment.paid_at + timedelta(hours=settings.listing_fee_auto_refund_after_hours)
     db.commit()
 
     log_audit_event(db, None, "listing_fee.paid", "listing_fee_payment", str(payment.id), correlation_id)
@@ -961,8 +1032,30 @@ def _publish_approved_listing_after_fee(db: Session, payment: ListingFeePayment,
     listing = db.scalar(
         select(Listing).where(Listing.id == payment.listing_id).with_for_update().execution_options(populate_existing=True)
     )
-    if listing is None or listing.state != "APPROVED":
+    if listing is None or listing.state != "APPROVED" or refund_pending(db, listing.id):
         db.commit()  # release the lock
+        return
+    # An edit made during checkout is not covered by the earlier approval.
+    draft = listing.current_draft_version
+    if draft is not None and draft.approval_status != "APPROVED" and get_policy(
+        listing.market_release, "publication.requires_approval",
+    ):
+        listing.state = "REVIEW"
+        draft.approval_status = "UNDER_REVIEW"
+        draft.submitted_at = datetime.now(timezone.utc)
+        notif_crud.notify_all_admins(
+            db, title="Paid listing edited -- review needed",
+            message=f'"{listing.name}" was edited after approval and needs review before it can go live.',
+            notification_type="listing.submitted", related_entity_type="listing", related_entity_id=listing.id,
+        )
+        db.commit()
+        _notify_paid_but_not_published(db, payment, listing, "Your changes need to be reviewed first.")
+        return
+    # The checks checkout required are repeated on what is about to go live.
+    blockers = listing_fee_checkout_blockers(db, listing)
+    if blockers:
+        db.commit()
+        _notify_paid_but_not_published(db, payment, listing, "; ".join(blockers) + ".")
         return
     try:
         # "Zoiko Automation" -- self-healing system actor, always available.
@@ -970,6 +1063,7 @@ def _publish_approved_listing_after_fee(db: Session, payment: ListingFeePayment,
     except HTTPException as exc:
         logger.warning("listing_fee: auto-publish after payment skipped (listing_id=%s): %s", listing.id, exc.detail)
         db.commit()  # release the listing lock -- publish raises before changing anything
+        _notify_paid_but_not_published(db, payment, listing, str(exc.detail))
         return
     log_audit_event(
         db, None, "listing.publish", "listing", listing.id, correlation_id, reason="listing_fee_paid",
@@ -983,6 +1077,238 @@ def _publish_approved_listing_after_fee(db: Session, payment: ListingFeePayment,
 
     notify_listing_auto_published(db, listing)
     db.commit()
+
+
+def _notify_paid_but_not_published(db: Session, payment: ListingFeePayment, listing: Listing, reason: str) -> None:
+    """Tells the host, and the super admins who can refund, that a paid listing
+    could not be published. Once per listing -- publish_paid_listings retries
+    every hour and must not repeat it."""
+    notification_type = "listing_fee.publish_blocked"
+    already_told = db.scalar(
+        select(Notification.id)
+        .where(Notification.notification_type == notification_type, Notification.related_entity_id == listing.id)
+        .limit(1)
+    )
+    if already_told is not None:
+        return
+    try:
+        notif_crud.notify_user_by_party(
+            db, payment.party_id,
+            title="Payment received -- your listing isn't live yet",
+            message=f'We received your Listing Fee, but "{listing.name}" can\'t be published yet. {reason} '
+                    "It will be published automatically once this is fixed, and you won't be charged again.",
+            notification_type=notification_type, related_entity_type="listing", related_entity_id=listing.id,
+        )
+        notif_crud.notify_all_super_admins(
+            db,
+            title="Paid listing could not be published",
+            message=f'"{listing.name}" paid the Listing Fee but publishing was refused. {reason} '
+                    "Refund the fee if this can't be fixed.",
+            notification_type=notification_type, related_entity_type="listing", related_entity_id=listing.id,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("listing_fee: publish-blocked notification failed (listing_id=%s)", listing.id)
+
+
+def refund_pending(db: Session, listing_id: str) -> bool:
+    """A refund of the whole fee is on its way -- publication must wait for it."""
+    payments = db.scalars(
+        select(ListingFeePayment).where(
+            ListingFeePayment.listing_id == listing_id, ListingFeePayment.status == "SUCCEEDED",
+        )
+    ).all()
+    for payment in payments:
+        underway = sum(_round2(r.amount) for r in list_listing_fee_refunds_for_payment(db, payment.id)
+                       if r.status in ("REQUESTED", "PROCESSING"))
+        if underway and underway >= _round2(float(payment.amount)):
+            return True
+    return False
+
+
+def start_listing_period(db: Session, listing: Listing) -> None:
+    """Called as a listing goes public: the paid (or waived) period starts
+    now, once. Caller commits."""
+    now = datetime.now(timezone.utc)
+    payments = db.scalars(
+        select(ListingFeePayment).where(
+            ListingFeePayment.listing_id == listing.id, ListingFeePayment.status == "SUCCEEDED",
+            ListingFeePayment.service_started_at.is_(None),
+        )
+    ).all()
+    waivers = db.scalars(
+        select(ListingFeeWaiver).where(
+            ListingFeeWaiver.listing_id == listing.id, ListingFeeWaiver.service_started_at.is_(None),
+            ListingFeeWaiver.revoked_at.is_(None),
+        )
+    ).all()
+    for grant in [*payments, *waivers]:
+        days = grant.quote.duration_days if isinstance(grant, ListingFeePayment) else grant.duration_days
+        grant.service_started_at = now
+        grant.expires_at = now + timedelta(days=days) if days else None
+
+
+def expire_listing_periods(db: Session) -> int:
+    """Takes listings whose paid period has ended off the site. They stay
+    approved, so the host can pay again; nothing renews by itself."""
+    now = datetime.now(timezone.utc)
+    ids: set[str] = set()
+    for model in (ListingFeePayment, ListingFeeWaiver):
+        ids.update(db.scalars(
+            select(model.listing_id).join(Listing, Listing.id == model.listing_id)
+            .where(model.expires_at <= now, Listing.state.in_(("PUBLISHED", "PAUSED")))
+        ))
+    expired = 0
+    for listing_id in ids:
+        if listing_fee_is_paid(db, listing_id):
+            continue  # a later payment or waiver still covers it
+        listing = db.get(Listing, listing_id)
+        before = listing.state
+        listing.state = "APPROVED"
+        listing.paused_at = None
+        log_audit_event(db, None, "listing.period_expired", "listing", listing.id, reason="listing_fee_period_ended",
+                        before_state=before, after_state="APPROVED")
+        notif_crud.notify_user_by_party(
+            db, listing.party_id, title="Your listing period has ended",
+            message=f'"{listing.name}" is no longer public. Pay the Listing Fee again from My Listings to relist it.',
+            notification_type="listing_fee.expired", related_entity_type="listing", related_entity_id=listing.id,
+        )
+        db.commit()
+        expired += 1
+    return expired
+
+
+def _undelivered_payments(db: Session, *where) -> list[ListingFeePayment]:
+    """Succeeded payments (made since deadlines were recorded) whose listing
+    has never gone public on them."""
+    return list(db.scalars(
+        select(ListingFeePayment).join(Listing, Listing.id == ListingFeePayment.listing_id)
+        .where(
+            ListingFeePayment.status == "SUCCEEDED", ListingFeePayment.service_started_at.is_(None),
+            ListingFeePayment.recovery_deadline_at.is_not(None),
+            or_(ListingFeePayment.dispute_status.is_(None), ListingFeePayment.dispute_status == "WON"),
+            Listing.state.in_(("APPROVED", "REVIEW")), *where,
+        )
+    ))
+
+
+def alert_stuck_payments(db: Session) -> int:
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=settings.listing_fee_stuck_alert_minutes)
+    stuck = [
+        p for p in _undelivered_payments(db, ListingFeePayment.paid_at <= cutoff)
+        if not list_listing_fee_refunds_for_payment(db, p.id)
+    ]
+    for payment in stuck:
+        _notify_paid_but_not_published(
+            db, payment, db.get(Listing, payment.listing_id), "Publishing has not completed.",
+        )
+    return len(stuck)
+
+
+def refund_undelivered_payments(db: Session) -> int:
+    """Full refund once the recovery window has passed. A payment that already
+    has any refund is left for a person to look at."""
+    from app.crud.leasing import _get_system_actor
+
+    if settings.listing_fee_auto_refund_after_hours <= 0:
+        return 0
+    refunded = 0
+    for payment in _undelivered_payments(db, ListingFeePayment.recovery_deadline_at <= datetime.now(timezone.utc)):
+        try:
+            listing = db.scalar(
+                select(Listing).where(Listing.id == payment.listing_id)
+                .with_for_update().execution_options(populate_existing=True)
+            )
+            if listing.state not in ("APPROVED", "REVIEW") or list_listing_fee_refunds_for_payment(db, payment.id):
+                db.commit()
+                continue
+            request_refund(
+                db, _get_system_actor(db), payment,
+                ListingFeeRefundCreate(
+                    amount=float(payment.amount), reason="Listing could not be published in time",
+                    idempotency_key=f"auto-undelivered:{payment.id}",
+                ),
+                correlation_id="job:refund_undelivered_payments",
+            )
+            notif_crud.notify_user_by_party(
+                db, payment.party_id, title="We're refunding your Listing Fee",
+                message=f'We couldn\'t publish "{listing.name}" in time, so your Listing Fee is being refunded in full.',
+                notification_type="listing_fee.auto_refund", related_entity_type="listing",
+                related_entity_id=listing.id,
+            )
+            db.commit()
+            refunded += 1
+        except Exception:
+            db.rollback()
+            logger.exception("listing_fee: automatic refund failed (payment_id=%s)", payment.id)
+    return refunded
+
+
+def _waiver_grant(listing: Listing, waiver_id: int) -> SimpleNamespace:
+    """What the publish step needs from a payment, for a waived listing."""
+    return SimpleNamespace(id=f"waiver-{waiver_id}", listing_id=listing.id, party_id=listing.party_id)
+
+
+def grant_waiver(db: Session, admin: AdminUser, listing: Listing, *, reason: str, duration_days: int | None,
+                 correlation_id: str = "") -> ListingFeeWaiver:
+    """Records that this listing owes no fee, then publishes it if it was only
+    waiting for payment."""
+    if listing_fee_is_paid(db, listing.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This listing already has a paid or waived fee")
+    waiver = ListingFeeWaiver(
+        listing_id=listing.id, reason=reason, duration_days=duration_days, granted_by_admin_id=admin.id,
+    )
+    db.add(waiver)
+    db.commit()
+    log_audit_event(db, admin, "listing_fee.waived", "listing", listing.id, correlation_id, reason=reason)
+    if listing.state == "PUBLISHED":
+        start_listing_period(db, listing)
+    db.commit()
+    _publish_approved_listing_after_fee(db, _waiver_grant(listing, waiver.id), correlation_id=correlation_id)
+    db.refresh(waiver)
+    return waiver
+
+
+def publish_paid_listings(db: Session) -> int:
+    """Publication recovery: a listing that has paid its fee but is still
+    APPROVED (publishing was refused or failed at payment time) is published
+    as soon as nothing blocks it. Never charges again. Returns how many went
+    live."""
+    rows = db.execute(
+        select(ListingFeePayment.id, ListingFeePayment.listing_id)
+        .join(Listing, Listing.id == ListingFeePayment.listing_id)
+        .where(ListingFeePayment.status == "SUCCEEDED", Listing.state == "APPROVED")
+        .order_by(ListingFeePayment.id)
+    ).all()
+    published = 0
+    for payment_id, listing_id in {listing_id: (pid, listing_id) for pid, listing_id in rows}.values():
+        # A fully refunded or charged-back fee no longer counts.
+        if not listing_fee_is_paid(db, listing_id):
+            continue
+        try:
+            _publish_approved_listing_after_fee(
+                db, db.get(ListingFeePayment, payment_id), correlation_id="job:publish_paid_listings",
+            )
+            if db.get(Listing, listing_id).state == "PUBLISHED":
+                published += 1
+        except Exception:
+            db.rollback()
+            logger.exception("listing_fee: publish retry failed (listing_id=%s)", listing_id)
+    waived = db.execute(
+        select(ListingFeeWaiver.id, ListingFeeWaiver.listing_id)
+        .join(Listing, Listing.id == ListingFeeWaiver.listing_id)
+        .where(Listing.state == "APPROVED")
+    ).all()
+    for waiver_id, listing_id in waived:
+        if not listing_fee_is_paid(db, listing_id):
+            continue
+        _publish_approved_listing_after_fee(
+            db, _waiver_grant(db.get(Listing, listing_id), waiver_id), correlation_id="job:publish_paid_listings",
+        )
+        if db.get(Listing, listing_id).state == "PUBLISHED":
+            published += 1
+    return published
 
 
 def _complete_payment_failure(

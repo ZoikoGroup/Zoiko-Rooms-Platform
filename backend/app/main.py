@@ -44,6 +44,7 @@ from app.api.routes import (
     sublet_payments,
     leasing,
     listings,
+    listing_fee_controls,
     listing_fees,
     knowledge,
     market_policy,
@@ -116,6 +117,19 @@ async def _scheduler_loop() -> None:
         await asyncio.sleep(max(settings.scheduler_interval_minutes, 1) * 60)
 
 
+async def _listing_fee_loop() -> None:
+    """Publish retries, alerts, refunds and expiry for paid listings."""
+    from app.services.scheduled_jobs import run_listing_fee_jobs_once
+
+    await asyncio.sleep(45)
+    while True:
+        try:
+            await asyncio.to_thread(run_listing_fee_jobs_once)
+        except Exception:
+            logger.exception("listing fee jobs: tick failed")
+        await asyncio.sleep(max(settings.listing_fee_job_interval_seconds, 10))
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     if settings.is_production:
@@ -123,6 +137,7 @@ async def lifespan(_app: FastAPI):
 
         assert_protocol_invariants()  # ZR-AI-SEARCH-001 Appendix A
     task = asyncio.create_task(_scheduler_loop()) if settings.scheduler_enabled else None
+    fee_task = asyncio.create_task(_listing_fee_loop()) if settings.scheduler_enabled else None
     # Fetch the free live exchange rates in the background now, so the first visitor already gets them
     # (the Find a Room price filter; falls back to the built-in rates if every source is down).
     from app.core.fx import usd_per_unit
@@ -133,6 +148,8 @@ async def lifespan(_app: FastAPI):
     finally:
         if task is not None:
             task.cancel()
+        if fee_task is not None:
+            fee_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
@@ -183,6 +200,8 @@ app.include_router(user_rentals.router)
 app.include_router(user_hosting.router)
 app.include_router(listings.router)
 app.include_router(listing_fees.router)
+app.include_router(listing_fee_controls.router)
+app.include_router(listing_fee_controls.admin_router)
 app.include_router(listing_fees.admin_router)
 app.include_router(listing_fees.webhook_router)
 app.include_router(payment_methods.router)

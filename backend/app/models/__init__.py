@@ -69,10 +69,13 @@ from app.models.listing import Listing
 from app.models.listing_fee import (
     ListingFeePayment,
     ListingFeePolicy,
+    ListingFeePromotion,
     ListingFeeProviderEvent,
     ListingFeeQuote,
     ListingFeeReceipt,
     ListingFeeRefund,
+    ListingFeeRefundRequest,
+    ListingFeeWaiver,
 )
 from app.models.listing_version import ListingVersion
 from app.models.listing_approval import ListingApproval
@@ -177,6 +180,9 @@ __all__ = [
     "ListingFeePayment",
     "ListingFeeReceipt",
     "ListingFeeRefund",
+    "ListingFeeRefundRequest",
+    "ListingFeePromotion",
+    "ListingFeeWaiver",
     "ListingFeeProviderEvent",
     "Guest",
     "Booking",

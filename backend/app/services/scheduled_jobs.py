@@ -233,6 +233,38 @@ def reconcile_listing_fee_checkouts(db: Session) -> int:
     return reconcile_pending_checkouts(db)
 
 
+def publish_paid_listings(db: Session) -> int:
+    """Listings that paid their Listing Fee but could not be published then go
+    live once whatever blocked them is fixed."""
+    from app.crud.listing_fee import publish_paid_listings as publish
+
+    return publish(db)
+
+
+def expire_listing_periods(db: Session) -> int:
+    from app.crud.listing_fee import expire_listing_periods as expire
+
+    return expire(db)
+
+
+def alert_stuck_listing_payments(db: Session) -> int:
+    from app.crud.listing_fee import alert_stuck_payments
+
+    return alert_stuck_payments(db)
+
+
+def refund_undelivered_listing_payments(db: Session) -> int:
+    from app.crud.listing_fee import refund_undelivered_payments
+
+    return refund_undelivered_payments(db)
+
+
+def reconcile_listing_fee_ledger(db: Session) -> int:
+    from app.crud.listing_fee_controls import run_daily_reconciliation
+
+    return run_daily_reconciliation(db)
+
+
 def process_external_outreach(db: Session) -> int:
     """ZR-AI-SEARCH-001 Section 9 step 3: email PENDING provider outreach
     (eligibility, market channel and suppression re-checked per row). Rows
@@ -514,6 +546,12 @@ JOBS: tuple[tuple[str, Callable[[Session], int]], ...] = (
     ("remind_hosts_of_unconfirmed_payments", remind_hosts_of_unconfirmed_payments),
     ("reconcile_listing_fee_refunds", reconcile_listing_fee_refunds),
     ("reconcile_listing_fee_checkouts", reconcile_listing_fee_checkouts),
+    # Publish first, so a listing that can go live is never refunded instead.
+    ("publish_paid_listings", publish_paid_listings),
+    ("alert_stuck_listing_payments", alert_stuck_listing_payments),
+    ("refund_undelivered_listing_payments", refund_undelivered_listing_payments),
+    ("expire_listing_periods", expire_listing_periods),
+    ("reconcile_listing_fee_ledger", reconcile_listing_fee_ledger),
     ("process_external_outreach", process_external_outreach),
     ("send_provider_agreements", send_provider_agreements),
     ("process_introduction_outbox", process_introduction_outbox),
@@ -554,6 +592,28 @@ def run_scheduled_jobs(db: Session) -> dict[str, int | str]:
             logger.exception("scheduled job %s failed", name)
             results[name] = "error"
     return results
+
+
+_LISTING_FEE_JOB_NAMES = (
+    "publish_paid_listings", "alert_stuck_listing_payments", "refund_undelivered_listing_payments",
+    "expire_listing_periods",
+)
+
+
+def run_listing_fee_jobs_once() -> None:
+    """The time-sensitive Listing Fee jobs, run far more often than the rest
+    (settings.listing_fee_job_interval_seconds)."""
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        for name, job in JOBS:
+            if name not in _LISTING_FEE_JOB_NAMES:
+                continue
+            try:
+                job(db)
+            except Exception:
+                db.rollback()
+                logger.exception("scheduled job %s failed", name)
 
 
 # Any fixed number, the same on every server: pg_try_advisory_lock makes a
