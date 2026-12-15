@@ -34,7 +34,7 @@ _STOPWORDS = frozenset(
     "a an and are as at be but by can do does for from has have how i if in is it its "
     "me my of on or our so than that the their them then there these they this to us "
     "was we what when where which who why will with you your about get tell explain "
-    "please mean means define meaning much many long any also platform let lets allow able use need want".split()
+    "please mean means define meaning much many long any also whether platform let lets allow able use need want".split()
 )
 
 
@@ -44,6 +44,8 @@ def _stem(word: str) -> str:
         return "verif"
     if word in ("listing", "listings"):
         return "list"
+    if word.startswith(("decid", "decis")):  # decide / decides / decided / decision(s)
+        return "decid"
     if len(word) > 4 and word.endswith("ies"):
         return word[:-3] + "y"
     if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
