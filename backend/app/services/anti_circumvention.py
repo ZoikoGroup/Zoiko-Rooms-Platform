@@ -44,9 +44,12 @@ class AntiCircumvention:
         )
         # Indian 10-digit mobiles written 5+5 ("98765 43210").
         self._phone_in = re.compile(r"(?<![\d,.])(?:\+?91[-\s]?)?[6-9]\d{4}[-\s]\d{5}(?![\d,])")
+        # A house number, up to a few words, then a street word. The leading \b matters: without it any
+        # word ending in "st" ("just", "list", "most") closed a match and masked ordinary sentences,
+        # for example "30 nights or more ... just".
         self._addr = re.compile(
-            r"\b\d{1,5}[\s]+[A-Za-z0-9.\-\s]{1,60}"
-            r"(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Block|Sector|Phase|Housing)\b",
+            r"\b\d{1,5}[ \t]+(?:[A-Za-z0-9.\-]+[ \t]+){0,5}?"
+            r"\b(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Block|Sector|Phase|Housing)\b",
             re.IGNORECASE,
         )
         # UK postcodes ("BS1 5QA", "SW1A 1AA").
@@ -54,6 +57,16 @@ class AntiCircumvention:
         self._pin = re.compile(r"\b\d{6}\b")
         self.last_masks: dict[str, int] = {}
         self._domains_masked = 0
+        self._emails_masked = 0
+
+    def _mask_email(self, match: re.Match) -> str:
+        # Zoiko Rooms' own addresses (support@zoikorooms.com) are the official contact route, not a way
+        # around the platform, so they stay readable.
+        host = match.group(0).lower().rsplit("@", 1)[-1]
+        if any(host == d or host.endswith("." + d) for d in _OWN_DOMAINS):
+            return match.group(0)
+        self._emails_masked += 1
+        return "[email masked]"
 
     def _mask_domain(self, match: re.Match) -> str:
         host = match.group(0).lower().split("/")[0]
@@ -69,7 +82,7 @@ class AntiCircumvention:
             return text
         t = text
         for name, pattern, repl in (
-            ("email", self._email, "[email masked]"),
+            ("email", self._email, self._mask_email),
             ("url", self._url, "[url masked]"),
             ("url", self._domain, self._mask_domain),
             ("handle", self._handle, "[handle masked]"),
@@ -80,7 +93,10 @@ class AntiCircumvention:
             ("postcode", self._pin, "[postcode masked]"),
         ):
             self._domains_masked = 0
+            self._emails_masked = 0
             t, n = pattern.subn(repl, t)
+            if pattern is self._email:
+                n = self._emails_masked
             if pattern is self._domain:
                 n = self._domains_masked  # own-domain matches are kept, not masked
             if n:
