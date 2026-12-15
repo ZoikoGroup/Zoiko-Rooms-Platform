@@ -51,7 +51,7 @@ export function MarkdownMessage({ content }: { content: string }) {
         ),
       }}
     >
-      {stripCitationMarkers(content)}
+      {stripCitationMarkers(content).replace(/<br\s*\/?>/gi, " ")}
     </ReactMarkdown>
   );
 }

@@ -136,6 +136,13 @@ async def lifespan(_app: FastAPI):
         from app.services.search_protocol_config import assert_protocol_invariants
 
         assert_protocol_invariants()  # ZR-AI-SEARCH-001 Appendix A
+    # Make sure the public knowledge base the assistants answer from exists (idempotent; no-op once seeded).
+    try:
+        from seed_public_kb import seed_public_kb
+
+        seed_public_kb()
+    except Exception:  # noqa: BLE001 - a seeding problem must never stop the API booting
+        logger.exception("public knowledge base seeding failed")
     task = asyncio.create_task(_scheduler_loop()) if settings.scheduler_enabled else None
     fee_task = asyncio.create_task(_listing_fee_loop()) if settings.scheduler_enabled else None
     # Fetch the free live exchange rates in the background now, so the first visitor already gets them
