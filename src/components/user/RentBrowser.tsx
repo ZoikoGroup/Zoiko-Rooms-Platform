@@ -54,6 +54,7 @@ import { useUserSession } from "@/components/user/UserSessionContext";
 import { ExternalRoomsPanel } from "@/components/user/ExternalRoomsPanel";
 import { ListingReviews } from "@/components/user/ListingReviews";
 import { AreaDistributionMap, type MapArea } from "@/components/user/AreaDistributionMap";
+import type { ExternalPin } from "@/components/user/ExternalRoomSuggestions";
 import { RoundedFilterDropdown } from "@/components/ui/RoundedFilterDropdown";
 
 /** Room representation dynamically mapped from backend listings */
@@ -191,6 +192,8 @@ export function RentBrowser() {
 
   // Filter controls
   const [viewMode, setViewMode] = useState<"list" | "map">(initial.view);
+  // Approximate map positions of the external (other-source) rooms currently shown, drawn beside our own areas.
+  const [externalPins, setExternalPins] = useState<ExternalPin[]>([]);
   const [sortBy, setSortBy] = useState<"best" | "plow" | "phigh" | "soon">(initial.sortBy);
   // Settings > Privacy "Personalised recommendations" (on unless switched off).
   const [personalized, setPersonalized] = useState(false);
@@ -977,15 +980,16 @@ export function RentBrowser() {
         <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <h3 className="font-heading text-base font-bold text-[#0E2F73] dark:text-white">
-              Area Distribution ({filteredRooms.length} rooms)
+              Area Distribution ({filteredRooms.length + externalPins.length} room{filteredRooms.length + externalPins.length === 1 ? "" : "s"}{externalPins.length > 0 ? `, ${externalPins.length} from other sources` : ""})
             </h3>
             <span className="text-xs text-slate-500">Click any area node to filter</span>
           </div>
 
           <div className="mt-4 relative w-full overflow-hidden rounded-2xl bg-gradient-to-b from-[#F7F9FD] to-[#EEF3FA] dark:from-slate-950 dark:to-slate-900 border border-slate-200 dark:border-slate-800">
-            {mapAreas.length > 0 ? (
+            {mapAreas.length > 0 || externalPins.length > 0 ? (
               <AreaDistributionMap
                 areas={mapAreas}
+                externalPins={externalPins}
                 onSelect={(areaName) => {
                   setLocationInput(areaName);
                   setActiveLocationQuery(areaName);
@@ -1003,7 +1007,7 @@ export function RentBrowser() {
             )}
           </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            ⓘ Markers show approximate areas only — exact addresses are verified and shared at later stages.{roomsWithoutPin > 0 ? ` ${roomsWithoutPin} room${roomsWithoutPin === 1 ? "" : "s"} without a map location ${roomsWithoutPin === 1 ? "isn’t" : "aren’t"} shown here.` : ""}
+            {externalPins.length > 0 ? `Orange pins are ${externalPins.length} unverified room${externalPins.length === 1 ? "" : "s"} from other sources. ` : ""}ⓘ Markers show approximate areas only — exact addresses are verified and shared at later stages.{roomsWithoutPin > 0 ? ` ${roomsWithoutPin} room${roomsWithoutPin === 1 ? "" : "s"} without a map location ${roomsWithoutPin === 1 ? "isn’t" : "aren’t"} shown here.` : ""}
           </p>
         </section>
       )}
@@ -1060,6 +1064,7 @@ export function RentBrowser() {
           {/* Typing alone does not ask other sources about the place; the shared panel's button does. */}
           {!loadingBackend && (
             <ExternalRoomsPanel
+              onPinsChange={setExternalPins}
               query={activeLocationQuery}
               city={externalCity}
               onSearchCity={setExternalCity}

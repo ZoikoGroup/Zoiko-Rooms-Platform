@@ -101,12 +101,24 @@ function marketOrder(): string[] {
  * provider contact, link or exact address. Asking Zoiko Rooms to contact the provider needs a signed-in
  * account and the renter's own consent.
  */
+export interface ExternalPin {
+  id: string;
+  title: string;
+  rent: number | null;
+  currency: string | null;
+  latitude: number;
+  longitude: number;
+}
+
 export function ExternalRoomSuggestions({
   city,
   displayCurrency,
   rates,
   compact = false,
+  onPinsChange,
 }: {
+  /** Called with the map pins of the external rooms currently shown (approximate positions only). */
+  onPinsChange?: (pins: ExternalPin[]) => void;
   /** The phone screen: no card-in-a-card, a heading, and the filters folded behind one button. */
   compact?: boolean;
   city: string;
@@ -371,6 +383,27 @@ export function ExternalRoomSuggestions({
   const states = useMemo(() => externalStates(result?.cards ?? []), [result]);
   const filtersActive = hasExternalFilters(filters);
   const visibleCards = result ? (filtered && !showAll ? filtered.cards : result.cards) : [];
+  const pinsKey = visibleCards
+    .map((c) => `${c.handle}|${c.roomDetails?.approxLatitude ?? ""}|${c.roomDetails?.approxLongitude ?? ""}`)
+    .join(";");
+  useEffect(() => {
+    if (!onPinsChange) return;
+    onPinsChange(
+      visibleCards.flatMap((c) =>
+        typeof c.roomDetails?.approxLatitude === "number" && typeof c.roomDetails?.approxLongitude === "number"
+          ? [{
+              id: c.handle,
+              title: c.title,
+              rent: c.rentMonthly,
+              currency: c.currency,
+              latitude: c.roomDetails.approxLatitude,
+              longitude: c.roomDetails.approxLongitude,
+            }]
+          : [],
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinsKey, onPinsChange]);
 
   if (!searching && !result && !error && !active && !note) return null;
   return (

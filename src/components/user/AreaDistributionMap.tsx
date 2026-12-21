@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MapPin } from "lucide-react";
+import type { ExternalPin } from "@/components/user/ExternalRoomSuggestions";
 import { GOOGLE_MAPS_MAP_ID, browserMapProvider, loadGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/map-provider";
 
 export interface MapArea {
@@ -20,16 +21,21 @@ export interface MapArea {
  */
 export function AreaDistributionMap({
   areas,
+  externalPins = [],
   onSelect,
   height = 420,
 }: {
   areas: MapArea[];
+  /** Unverified rooms from other sources: shown as orange pins, approximate position only. */
+  externalPins?: ExternalPin[];
   onSelect: (areaName: string) => void;
   height?: number;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<google.maps.Map | null>(null);
   const markers = useRef<google.maps.marker.AdvancedMarkerElement[]>([]);
+  const pinMarkers = useRef<google.maps.marker.AdvancedMarkerElement[]>([]);
+  const infoWindow = useRef<google.maps.InfoWindow | null>(null);
   const selectRef = useRef(onSelect);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -43,6 +49,9 @@ export function AreaDistributionMap({
     const stopListening = onGoogleMapsAuthFailure(() => {
       markers.current.forEach((marker) => { marker.map = null; });
       markers.current = [];
+      pinMarkers.current.forEach((marker) => { marker.map = null; });
+      pinMarkers.current = [];
+      infoWindow.current?.close();
       map.current = null;
       setReady(false);
       setFailed(true);
@@ -84,18 +93,48 @@ export function AreaDistributionMap({
       const marker = new google.maps.marker.AdvancedMarkerElement({
         map: m, position: { lat: area.latitude, lng: area.longitude }, content: el, title: area.name,
       });
-      marker.addListener("click", () => selectRef.current(area.name));
+      marker.addEventListener("gmp-click", () => selectRef.current(area.name));
       markers.current.push(marker);
       bounds.extend({ lat: area.latitude, lng: area.longitude });
     }
 
-    if (areas.length === 1) {
-      m.setCenter({ lat: areas[0].latitude, lng: areas[0].longitude });
+    pinMarkers.current.forEach((marker) => { marker.map = null; });
+    pinMarkers.current = [];
+    infoWindow.current?.close();
+    for (const pin of externalPins) {
+      const dot = document.createElement("div");
+      dot.style.cssText =
+        "width:22px;height:22px;border-radius:9999px;border:3px solid #fff;background:#F97316;" +
+        "box-shadow:0 2px 6px rgba(0,0,0,.4);cursor:pointer;";
+      const marker = new google.maps.marker.AdvancedMarkerElement({
+        map: m, position: { lat: pin.latitude, lng: pin.longitude }, content: dot, title: pin.title,
+      });
+      marker.addEventListener("gmp-click", () => {
+        const win = (infoWindow.current ??= new google.maps.InfoWindow());
+        const box = document.createElement("div");
+        box.style.cssText = "font:600 13px system-ui,sans-serif;max-width:220px;color:#0f172a";
+        const name = document.createElement("div");
+        name.textContent = pin.title;
+        const note = document.createElement("div");
+        note.style.cssText = "font-weight:500;font-size:11px;color:#64748b;margin-top:4px";
+        note.textContent = (pin.rent != null ? `${pin.currency ?? ""} ${pin.rent}/mo · ` : "") + "Unverified · other source";
+        box.append(name, note);
+        win.setContent(box);
+        win.open({ map: m, anchor: marker });
+      });
+      pinMarkers.current.push(marker);
+      bounds.extend({ lat: pin.latitude, lng: pin.longitude });
+    }
+
+    const total = areas.length + externalPins.length;
+    if (total === 1) {
+      const only = areas[0] ? { lat: areas[0].latitude, lng: areas[0].longitude } : { lat: externalPins[0].latitude, lng: externalPins[0].longitude };
+      m.setCenter(only);
       m.setZoom(12);
-    } else if (areas.length > 1) {
+    } else if (total > 1) {
       m.fitBounds(bounds, 64);
     }
-  }, [areas, ready]);
+  }, [areas, externalPins, ready]);
 
   if (browserMapProvider() !== "google" || failed) {
     return (
