@@ -98,13 +98,16 @@ function GooglePinMap({ original, marker, adjustable, policyMeters, onMove, heig
     listeners.current.forEach((l) => l.remove());
     listeners.current = [];
     if (adjustable) {
-      listeners.current.push(marker_.addListener("dragend", () => {
+      // Markers are DOM elements now: Google deprecated marker.addListener in favour of addEventListener.
+      const onDragEnd = () => {
         const at = marker_.position;
         if (!at) return;
         const lat = typeof at.lat === "function" ? at.lat() : at.lat;
         const lng = typeof at.lng === "function" ? at.lng() : at.lng;
         moveRef.current?.({ latitude: lat, longitude: lng });
-      }));
+      };
+      marker_.addEventListener("dragend", onDragEnd);
+      listeners.current.push({ remove: () => marker_.removeEventListener("dragend", onDragEnd) } as google.maps.MapsEventListener);
       listeners.current.push(m.addListener("click", (e: google.maps.MapMouseEvent) => {
         if (e.latLng) moveRef.current?.({ latitude: e.latLng.lat(), longitude: e.latLng.lng() });
       }));

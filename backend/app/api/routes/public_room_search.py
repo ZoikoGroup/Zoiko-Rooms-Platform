@@ -164,6 +164,14 @@ def _checked_at(privates, i: int):
         return None
 
 
+def _approx_coordinate(value, limit: float) -> float | None:
+    try:
+        number = round(float(value), 2)
+    except (TypeError, ValueError):
+        return None
+    return number if abs(number) <= limit else None
+
+
 def _room_details(private) -> dict | None:
     """Facts about the room for the visitor's card. Only plain numbers and https photo links: no owner,
     contact, address, source link or listing id."""
@@ -178,6 +186,9 @@ def _room_details(private) -> dict | None:
         "inventory_scope": getattr(private, "inventory_scope", None)
         or classify_scope(getattr(private, "room_type", None), getattr(private, "bedrooms", None)),
         "photos": [u for u in (getattr(private, "image_urls", None) or ()) if str(u).startswith("https://")][:6],
+        # Map pin: the source's own coordinates rounded to ~1 km, the same privacy rule as a Zoiko Rooms listing.
+        "approx_latitude": _approx_coordinate(getattr(private, "latitude", None), 90),
+        "approx_longitude": _approx_coordinate(getattr(private, "longitude", None), 180),
     }
     details = {k: v for k, v in details.items() if v not in (None, [], ())}
     return details or None

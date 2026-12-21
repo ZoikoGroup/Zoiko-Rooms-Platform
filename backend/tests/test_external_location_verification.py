@@ -322,3 +322,11 @@ def test_the_api_refuses_an_unknown_evidence_kind(api, db_session):
 
 def test_the_api_404s_for_an_unknown_candidate(api):
     assert api("get", f"{BASE}/9999/location").status_code == 404
+
+
+def test_split_unit_takes_the_unit_out_of_the_street_line():
+    from app.services.external_location_verification import split_unit
+
+    assert split_unit("3129 High St, Unit 9, Palmer, MA 01069") == ("3129 High St, Palmer, MA 01069", "Unit 9")
+    assert split_unit("5 Oak Ave #12, Austin, TX 78701") == ("5 Oak Ave, Austin, TX 78701", "#12")
+    assert split_unit("1 Main St, Palmer") == ("1 Main St, Palmer", "")

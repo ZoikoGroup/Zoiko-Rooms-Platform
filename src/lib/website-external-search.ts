@@ -51,6 +51,9 @@ export interface WebsiteRoomDetails {
   /** ROOM | BED_SPACE | SHARED_ROOM | WHOLE_UNIT | UNKNOWN: what is actually being let. */
   scope: string | null;
   photos: string[];
+  /** Approximate map position (about 1 km), never the exact address. */
+  approxLatitude?: number | null;
+  approxLongitude?: number | null;
 }
 
 function toRoomDetails(raw: unknown): WebsiteRoomDetails | null {
@@ -64,6 +67,8 @@ function toRoomDetails(raw: unknown): WebsiteRoomDetails | null {
     yearBuilt: num(d.year_built),
     daysOnMarket: num(d.days_on_market),
     scope: typeof d.inventory_scope === "string" ? d.inventory_scope : null,
+    approxLatitude: num(d.approx_latitude),
+    approxLongitude: num(d.approx_longitude),
     photos: Array.isArray(d.photos)
       ? d.photos.filter((u): u is string => typeof u === "string" && u.startsWith("https://")).slice(0, 6)
       : [],
