@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalRoomSuggestions } from "@/components/user/ExternalRoomSuggestions";
+import { ExternalRoomSuggestions, type ExternalPin } from "@/components/user/ExternalRoomSuggestions";
 
 /**
  * The external (RentCast etc.) rooms block, shared by EVERY Find a Room layout: the desktop/tablet page
@@ -17,7 +17,10 @@ export function ExternalRoomsPanel({
   displayCurrency,
   rates,
   compact = false,
+  onPinsChange,
 }: {
+  /** Map pins of the external rooms currently shown. */
+  onPinsChange?: (pins: ExternalPin[]) => void;
   /** What is typed / applied in the search box right now. */
   query: string;
   /** The place the other sources were last asked about. */
@@ -48,7 +51,7 @@ export function ExternalRoomsPanel({
           </button>
         </div>
       )}
-      <ExternalRoomSuggestions compact={compact} city={city} displayCurrency={displayCurrency} rates={rates ?? null} />
+      <ExternalRoomSuggestions onPinsChange={onPinsChange} compact={compact} city={city} displayCurrency={displayCurrency} rates={rates ?? null} />
     </>
   );
 }

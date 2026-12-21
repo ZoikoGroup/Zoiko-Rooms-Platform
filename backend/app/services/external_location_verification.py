@@ -19,6 +19,7 @@ Nothing here is automatic on the search path: a geocode costs map quota, so it r
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -60,10 +61,26 @@ class GeocodeOutcome:
 Geocoder = Callable[[str, str], Any]  # (address, country_code) -> app.services.location.ValidationResult
 
 
+# "Unit 9", "Apt 4B", "Suite 200", "Flat 3", "#12": the part of a one-line address that names a unit inside the building.
+_UNIT_PART = re.compile(r",?\s*((?:\b(?:unit|apt\.?|apartment|suite|ste\.?|flat|room)\s+[\w-]+)|#\s?[\w-]+)", re.IGNORECASE)
+
+
+def split_unit(address: str) -> tuple[str, str]:
+    """("3129 High St, Unit 9, Palmer, MA", ...) -> ("3129 High St, Palmer, MA", "Unit 9").
+    Geocoders place a building, not a unit. A unit left inside the street line makes them answer "partial match", which
+    this check used to report as "more than one possible match". Returns (address without the unit, the unit or "")."""
+    match = _UNIT_PART.search(address)
+    if not match:
+        return address, ""
+    rest = (address[: match.start()] + address[match.end():]).strip(" ,")
+    return re.sub(r"\s*,\s*,", ",", rest), match.group(1).strip()
+
+
 def _default_geocoder(address: str, country_code: str) -> Any:
     from app.services import location as loc
 
-    return loc.validate(loc.CanonicalAddress(address_line_1=address, country_code=country_code))
+    street, unit = split_unit(address)
+    return loc.validate(loc.CanonicalAddress(address_line_1=street, address_line_2=unit, country_code=country_code))
 
 
 def _country_of(opp: ExternalOpportunity) -> str:
