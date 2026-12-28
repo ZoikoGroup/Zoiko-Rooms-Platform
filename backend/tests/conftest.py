@@ -25,6 +25,11 @@ os.environ["GEOIP_DATABASE_PATH"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
+import os
+
+# Never call another server from a test, whatever backend/.env says.
+os.environ["EXTERNAL_ROOMS_UPSTREAM_URL"] = ""
+
 from sqlalchemy import create_engine, event, text, Text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session, sessionmaker

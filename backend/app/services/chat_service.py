@@ -12,7 +12,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Generator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Union
 
 from groq import APIConnectionError, Groq, RateLimitError
@@ -46,6 +46,7 @@ from app.services.rag import hits_to_text, retrieve
 from app.services.feature_flags import is_enabled
 from app.schemas.external_search import LEAD_SUMMARY_FIELDS, ProviderContactRequest
 from app.services.external_outreach import outreach_service
+from app.services.upstream_rooms import find_upstream_rooms
 from app.services.search_orchestrator import SearchQuery, orchestrator, persist_external_cards
 from app.services.anti_circumvention import StreamSanitizer
 from app.services.anti_circumvention import sanitizer as antisanitizer
@@ -415,6 +416,50 @@ def _external_price_text(card) -> str:
     return f"{prefix} {card.currency} {card.rent_monthly:,} per month"
 
 
+# The external-search markets, as the Find a Room page lists them.
+SEARCH_ROOMS_MARKETS = ("United Kingdom", "United States", "Australia", "India", "New Zealand")
+
+
+def _within_budget(res, max_price: int | None):
+    """max_price is not applied to external rooms by the search, so drop the ones
+    advertised above it. A room with no listed price is kept."""
+    matches = res.discovery.external_matches
+    if max_price is None or not matches:
+        return res
+    keep = [i for i, card in enumerate(matches) if not card.rent_monthly or card.rent_monthly <= max_price]
+    private = getattr(res, "external_private", None) or []
+    res.external_private = [private[i] for i in keep if i < len(private)]
+    res.discovery.external_matches = [matches[i] for i in keep]
+    if not keep:
+        res.discovery.disclosure_text = "No matching rooms were found within that budget."
+    return res
+
+
+def _search_across_markets(db: Session, query: SearchQuery, user_id: int, country_named: bool):
+    """Like the Find a Room page: when the assumed country has no rooms, try the other
+    markets and stop at the first that does. A country the user named is never swapped.
+    Returns the result and the country it came from."""
+    res = _within_budget(orchestrator.search(db, query, actor_id=user_id), query.max_price)
+    disc = res.discovery
+    if (
+        country_named
+        or res.internal_results
+        or disc.external_matches
+        or disc.external_search_status == "BLOCKED_PROHIBITED_CRITERIA"
+    ):
+        return res, query.country
+    asked = (query.country or "").strip().lower()
+    for country in SEARCH_ROOMS_MARKETS:
+        if country.lower() == asked:
+            continue
+        other = _within_budget(
+            orchestrator.search(db, replace(query, country=country), actor_id=user_id), query.max_price
+        )
+        if other.internal_results or other.discovery.external_matches:
+            return other, country
+    return res, query.country
+
+
 def _user_tool_search_rooms(db: Session, user: UserAccount, args: dict) -> list[dict]:
     # Section 5.1: search the user's area, never everywhere. A country or
     # region alone ("rooms in UK") is not a search area.
@@ -434,10 +479,13 @@ def _user_tool_search_rooms(db: Session, user: UserAccount, args: dict) -> list[
         limit_internal=min(max(1, int(args.get("limit_internal") or SEARCH_ROOMS_MAX_ROWS)), SEARCH_ROOMS_MAX_ROWS),
         limit_external=min(int(args.get("limit_external") or SEARCH_ROOMS_MAX_ROWS), SEARCH_ROOMS_MAX_ROWS),
     )
-    res = orchestrator.search(db, query, actor_id=user.id)
+    country_named = args.get("country_named_by_user") is True
+    res, country = _search_across_markets(db, query, user.id, country_named)
     disc = res.discovery
     rows = []
     rows.append({"query_id": disc.query_id, "search_route": disc.search_route, "external_search_status": disc.external_search_status, "state": disc.state.value, "internal_matches": disc.internal_matches, "external_matches_count": len(disc.external_matches), "fallback_triggered": disc.fallback_triggered, "consent_required": disc.consent_required, "disclosure_text": disc.disclosure_text})
+    if country != query.country:
+        rows.append({"searched_country": country, "info": f"Nothing was found in {query.city}, {query.country}. These results are in {query.city}, {country}: say so first."})
     for im in res.internal_results[:50]:
         # Ranking internals (_relevance, _trust, ...) are not shown to the model.
         rows.append({"type": "internal", **{k: v for k, v in im.items() if not k.startswith("_")}})
@@ -445,8 +493,31 @@ def _user_tool_search_rooms(db: Session, user: UserAccount, args: dict) -> list[
     # returned cards exclude the source identity (SRCH-05).
     for card in persist_external_cards(db, disc.external_matches[:50], user.id, res.external_private[:50]):
         rows.append({"type": "external_masked", "price_text": _external_price_text(card), **card.model_dump(mode="json")})
+    if not res.internal_results and not disc.external_matches and disc.external_search_status != "BLOCKED_PROHIBITED_CRITERIA":
+        upstream = find_upstream_rooms(
+            query.city, query.country, max_price=query.max_price, room_type=query.room_type, country_named=country_named
+        )
+        if upstream:
+            return _upstream_rows(query, *upstream)
     for gn in disc.guardrail_notes:
         rows.append({"guardrail_note": gn})
+    return rows
+
+
+def _upstream_rows(query: SearchQuery, country: str, disclosure: str, cards: list[dict]) -> list[dict]:
+    rows: list[dict] = [{
+        "external_search_status": "COMPLETE", "state": "EXTERNAL_DISCOVERED", "internal_matches": 0,
+        "external_matches_count": len(cards), "disclosure_text": disclosure,
+    }]
+    if query.country and country.lower() != query.country.strip().lower():
+        rows.append({"searched_country": country, "info": f"Nothing was found in {query.city}, {query.country}. These results are in {query.city}, {country}: say so first."})
+    rows.append({"info": "These external rooms are view only: they have no opportunity_id, so do not offer to contact the provider from this chat."})
+    for card in cards[:SEARCH_ROOMS_MAX_ROWS]:
+        price = "price not listed"
+        if card["rent_monthly"] and card["currency"]:
+            prefix = "advertised from about" if card["rent_is_from"] else "advertised price, about"
+            price = f"{prefix} {card['currency']} {card['rent_monthly']:,.0f} per month"
+        rows.append({"type": "external_masked", "price_text": price, **card})
     return rows
 
 
@@ -707,6 +778,10 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {
                         "type": "string",
                         "description": "Country of the city, e.g. 'United Kingdom' or 'United States'. "
                         "Always send it; outside sources are only searched for a known country.",
+                    },
+                    "country_named_by_user": {
+                        "type": "boolean",
+                        "description": "true only if the user themselves said which country; false if you inferred it.",
                     },
                     "min_price": {"type": "integer", "minimum": 0, "description": "Monthly budget floor."},
                     "max_price": {"type": "integer", "minimum": 0, "description": "Monthly budget ceiling."},
@@ -995,6 +1070,8 @@ NOT_ACTIVATED means outside search isn't available for that area yet (say so pla
 `verificationStatus` as given; never call an INTERNAL_UNVERIFIED listing verified.
 - If no Zoiko Rooms results exist, safe external discovery cards may be returned. They are NOT Zoiko Rooms \
 listings and have NOT been verified by Zoiko Rooms.
+- If `search_rooms` returns `searched_country`, the rooms are in that country, not the one you assumed. Say this \
+before listing them.
 - Use the `disclosure_text` returned by `search_rooms` verbatim.
 - For external cards never say "available" — say "appears listed" / "discovered".
 - Present external cards as a short numbered list ("Option 1", "Option 2", ...): area, room type when the card \
