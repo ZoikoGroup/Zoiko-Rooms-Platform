@@ -396,6 +396,10 @@ class Settings(BaseSettings):
     external_require_certification: bool = False
     # Sign in with Google (OAuth 2.0 web client from Google Cloud Console). Empty = the button reports "not set up".
     # The redirect URI to register with Google is {PUBLIC_API_URL}/api/users/oauth/google/callback.
+    # Development only: a Zoiko Rooms server whose public room search the chat asks for external rooms
+    # when this one finds none (view only; see services/upstream_rooms.py). Empty = off.
+    external_rooms_upstream_url: str = ""
+
     google_oauth_client_id: str = ""
     google_oauth_client_secret: str = ""
     # ZR-EXT-DQ-001 SS7.1: a source's own coordinates and the address geocode may differ by this much before the
