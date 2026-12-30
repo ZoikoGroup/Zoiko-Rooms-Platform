@@ -6,8 +6,6 @@ const TOPICS: Array<{ keywords: RegExp; questions: string[] }> = [
   {
     keywords: /\b(payment|pay|paid|payout|escrow|rent|fee|deposit)s?\b/i,
     questions: [
-      "When do hosts get paid?",
-      "What is escrow and how does it protect me?",
       "How does the security deposit work?",
       "What fees does Zoiko Rooms charge?",
     ],
@@ -16,9 +14,6 @@ const TOPICS: Array<{ keywords: RegExp; questions: string[] }> = [
     keywords: /\b(verif\w*|passport|identity|id check|right to rent)\b/i,
     questions: [
       "What is a Room Passport?",
-      "How long does verification take?",
-      "What documents do I need to get verified?",
-      "What is Right to Rent?",
     ],
   },
   {
@@ -27,7 +22,6 @@ const TOPICS: Array<{ keywords: RegExp; questions: string[] }> = [
       "How do I list a room?",
       "What do I need to publish a listing?",
       "How do I manage applications from renters?",
-      "How do hosts get paid?",
     ],
   },
   {
