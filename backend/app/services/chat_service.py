@@ -49,6 +49,7 @@ from app.services.external_outreach import outreach_service
 from app.services.upstream_rooms import find_upstream_rooms
 from app.services.search_orchestrator import SearchQuery, orchestrator, persist_external_cards
 from app.services.anti_circumvention import StreamSanitizer
+from app.services.room_search_reply import room_search_reply, search_arguments, search_words
 from app.services.anti_circumvention import sanitizer as antisanitizer
 
 Actor = Union[AdminUser, UserAccount]
@@ -1001,6 +1002,13 @@ For any confirmed status, tell the user to use the record shown in Zoiko Rooms o
 - The Zoiko Rooms services are the source of truth; you only retrieve and explain their state.
 - The platform's name is exactly "Zoiko Rooms" (Z-O-I-K-O). Never write any other spelling.
 
+The account menu. Use these exact names and no others when pointing the user to a page:
+- As a renter: "Find a Room", "My Applications" (applications the user sent), "My Rentals", \
+"Rent & Deposit Payments", "Sublet Requests", "Disputes".
+- As a host: "Properties & Rooms", "Listings", "Applications" (applications renters sent to the user's rooms: a \
+host manages, approves or declines them here, never under "My Applications"), "Rental Records", "Payments", \
+"Verification".
+
 Your role:
 - Help the user find available rooms, check their application status, review \
 their occupancy details, obligations, and payment history using ONLY the tools provided.
@@ -1061,6 +1069,7 @@ the city makes it clear (Manchester -> United Kingdom, Austin -> United States);
 (e.g. Cambridge, Portland), ask which country before searching.
 - Search straight away with whatever the user gave; don't ask for budget, dates or filters before the first \
 search. Offer to narrow the results afterwards.
+- If the user wants a room but has named no city or town, reply exactly: "Which city or town would you like to rent in?"
 - Zoiko Rooms is for rooms to live in only. If the user asks for a studio flat, a shop, an office or other \
 commercial or work space, say Zoiko Rooms doesn't cover that and offer to search for rooms in the same city instead.
 - Read `external_search_status` when there are no Zoiko Rooms results: COMPLETE means the web was searched; \
@@ -1278,6 +1287,14 @@ def translate_texts(texts: list[str], language: str) -> list[str]:
     return parsed
 
 
+# The model sometimes misspells the brand despite the prompt.
+_BRAND_TYPOS = re.compile(r"\b(?:Zozo|Zoko|Zoico|Zioko|Zoiki)\b", re.IGNORECASE)
+
+
+def _fix_brand(text: str) -> str:
+    return _BRAND_TYPOS.sub("Zoiko", text)
+
+
 def stream_assistant_reply(
     db: Session,
     actor: Actor,
@@ -1360,7 +1377,7 @@ def stream_assistant_reply(
                 text_parts.append(delta.content)
                 safe = stream_guard.feed(delta.content)
                 if safe:
-                    yield "text", {"text": safe}
+                    yield "text", {"text": _fix_brand(safe)}
             if delta and delta.tool_calls:
                 for tc in delta.tool_calls:
                     entry = pending_calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
@@ -1375,7 +1392,7 @@ def stream_assistant_reply(
 
         tail = stream_guard.flush()
         if tail:
-            yield "text", {"text": tail}
+            yield "text", {"text": _fix_brand(tail)}
 
         turn_text = "".join(text_parts)
         if turn_text:
@@ -1404,13 +1421,23 @@ def stream_assistant_reply(
                 ],
             }
         )
+        # Room search replies are written from the data, as on the marketing website, so the model
+        # never rewords results. Only when searching is all this round asked for.
+        search_replies: list[str | None] = []
         for i, call in enumerate(tool_calls):
+            if is_user and call["name"] == "search_rooms":
+                call["arguments"] = search_arguments(call["arguments"], search_words(history))
             collected_blocks.append({"type": "tool_use", "name": call["name"], "arguments": call["arguments"]})
             yield "tool", {"name": call["name"]}
             rows, _allowed = execute_tool(db, actor, call["name"], call["arguments"])
             collected_blocks.append({"type": "tool_result", "name": call["name"], "result": rows})
             if any("error" in row for row in rows):
                 yield "tool_error", {"name": call["name"]}
+            search_replies.append(
+                room_search_reply(_parse_args(call["arguments"]), rows, user_text)
+                if is_user and call["name"] == "search_rooms"
+                else None
+            )
             messages.append(
                 {
                     "role": "tool",
@@ -1421,6 +1448,20 @@ def stream_assistant_reply(
                     "content": json.dumps(rows, default=str, separators=(",", ":")),
                 }
             )
+
+        if all(search_replies):
+            reply = "\n\n".join(search_replies)
+            if reply_language:
+                try:
+                    reply = translate_texts([reply], language)[0]
+                except ChatServiceError:
+                    logger.warning("chatbot: room search reply left untranslated")
+            reply = antisanitizer.sanitize_text(reply)
+            # The reply replaces anything the model said before searching.
+            collected_blocks[:] = [b for b in collected_blocks if b["type"] != "text"]
+            collected_blocks.append({"type": "text", "text": reply})
+            yield "text", {"text": reply}
+            break
 
     # The model sometimes ends a turn with no text (for example after only calling tools). Ask once
     # more, without tools, for the answer so the user never gets a silent, empty reply.
@@ -1442,16 +1483,19 @@ def stream_assistant_reply(
             retry_parts.append(choice.delta.content)
             safe = retry_guard.feed(choice.delta.content)
             if safe:
-                yield "text", {"text": safe}
+                yield "text", {"text": _fix_brand(safe)}
         retry_tail = retry_guard.flush()
         if retry_tail:
-            yield "text", {"text": retry_tail}
+            yield "text", {"text": _fix_brand(retry_tail)}
         if "".join(retry_parts).strip():
             collected_blocks.append({"type": "text", "text": "".join(retry_parts)})
 
     # Deterministic "no determinations" output check (ZR-AI-PG-001 §8/§9.3).
     # If the assembled response asserts an authoritative decision, append a
     # corrective notice block and flag it so the route can audit the event.
+    for block in collected_blocks:
+        if block["type"] == "text":
+            block["text"] = _fix_brand(block["text"])
     final_text = "\n".join(b["text"] for b in collected_blocks if b["type"] == "text")
 
     # ZR-AI-SEARCH-001 SS-6: strip URLs/phones/emails/addresses from every
