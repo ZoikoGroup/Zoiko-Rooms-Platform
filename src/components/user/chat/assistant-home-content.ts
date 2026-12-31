@@ -2,7 +2,6 @@ import {
   BadgeCheck,
   ClipboardList,
   CreditCard,
-  FileText,
   House,
   KeyRound,
   MapPin,
@@ -46,7 +45,6 @@ export const HOME_CATEGORIES: HomeCategory[] = [
   { title: "List a room", subtitle: "How to list and manage your property", prompt: "How do I list my property?", icon: House, tone: "red" },
   { title: "Payments & listing fees", subtitle: "Understand how payments work", prompt: "How do payments and listing fees work?", icon: CreditCard, tone: "blue" },
   { title: "Verification & safety", subtitle: "ID, property and host verification", prompt: "How does ID, property and host verification work?", icon: ShieldCheck, tone: "red" },
-  { title: "Rules & compliance", subtitle: "Local housing requirements and tenant rights", prompt: "What are the local housing requirements and tenant rights?", icon: FileText, tone: "blue" },
   { title: "Account help", subtitle: "Navigating your dashboard", prompt: "Help me navigate my dashboard", icon: UserRound, tone: "red" },
 ];
 
@@ -59,10 +57,7 @@ export interface PopularQuestion {
 export const POPULAR_QUESTIONS: PopularQuestion[] = [
   { question: "How do I find a room near me?", icon: MapPin },
   { question: "How does verification work?", icon: ShieldCheck },
-  { question: "What documents do I need to list?", icon: House },
-  { question: "What are the house rules?", icon: FileText },
   { question: "How do payments work?", icon: CreditCard },
-  { question: "How do I manage my booking?", icon: UserRound },
   { question: "What's the status of my application?", icon: ClipboardList },
   { question: "What payments do I owe?", icon: CreditCard },
   { question: "Show my occupancy details", icon: UserRound },
